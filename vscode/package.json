@@ -1,0 +1,81 @@
+{
+  "name": "gentle-live-vscode",
+  "displayName": "Gentle Live Edits",
+  "description": "Read-only red/green inline review of Pi/Gentle Shell file changes in VS Code.",
+  "version": "0.3.0",
+  "publisher": "Mateo-EV",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mateo-EV/gentle-live-vscode.git",
+    "directory": "vscode"
+  },
+  "homepage": "https://github.com/Mateo-EV/gentle-live-vscode/tree/main/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/Mateo-EV/gentle-live-vscode/issues"
+  },
+  "keywords": [
+    "gentle-live",
+    "gentle-shell",
+    "pi-package",
+    "vscode-extension",
+    "inline-diff",
+    "code-review"
+  ],
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "gentleLive.start",
+        "title": "Start",
+        "category": "Gentle Live"
+      },
+      {
+        "command": "gentleLive.stop",
+        "title": "Stop",
+        "category": "Gentle Live"
+      },
+      {
+        "command": "gentleLive.status",
+        "title": "Status",
+        "category": "Gentle Live"
+      },
+      {
+        "command": "gentleLive.previous",
+        "title": "Previous Change",
+        "category": "Gentle Live",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "gentleLive.next",
+        "title": "Next Change",
+        "category": "Gentle Live",
+        "icon": "$(arrow-down)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "gentleLive.previous",
+        "key": "[ h",
+        "when": "activeWebviewPanelId == 'gentleLive.review'"
+      },
+      {
+        "command": "gentleLive.next",
+        "key": "] h",
+        "when": "activeWebviewPanelId == 'gentleLive.review'"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/receiver.test.js test/manifest.test.js test/transport.test.js"
+  }
+}

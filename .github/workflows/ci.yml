@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-package:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run extension tests
+        working-directory: vscode
+        run: npm test
+
+      - name: Package VSIX
+        working-directory: vscode
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode.vsix
+
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gentle-live-vscode-vsix
+          path: gentle-live-vscode.vsix
+          if-no-files-found: error

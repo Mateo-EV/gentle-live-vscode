@@ -1,0 +1,24 @@
+{
+  "name": "pi-gentle-live",
+  "version": "0.1.0",
+  "description": "Pi/Gentle Shell sender that streams successful write/edit results to Gentle Live Edits for VS Code over a local socket",
+  "keywords": ["pi-package", "gentle-live", "gentle-shell"],
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mateo-EV/gentle-live-vscode.git"
+  },
+  "homepage": "https://github.com/Mateo-EV/gentle-live-vscode#readme",
+  "bugs": {
+    "url": "https://github.com/Mateo-EV/gentle-live-vscode/issues"
+  },
+  "files": [
+    "extensions",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": ["./extensions/gentle-live-edits.ts"]
+  }
+}

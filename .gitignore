@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+*.vsix
+*.tgz
+
+# Local task workspace
+odd/
+
+# Test and dev caches
+coverage/
+.nyc_output/
+.vscode-test/
+.cache/
+*.log
+npm-debug.log*
+.eslintcache
+
+# OS junk
+.DS_Store
+Thumbs.db
+Desktop.ini
