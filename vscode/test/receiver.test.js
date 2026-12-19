@@ -1028,13 +1028,13 @@ test('rejects dirty buffers and stale clean documents without opening, saving, o
     const dirtyFile = path.join(ctx.scratch.workspace, 'dirty.txt');
     const dirtyAfter = 'agent disk version\n';
     fs.writeFileSync(dirtyFile, dirtyAfter, 'utf8');
-    const dirtyDoc = makeMockDocument(dirtyFile, 'unsaved user buffer\n', { isDirty: true });
+    const dirtyDoc = makeMockDocument(canonical(dirtyFile), 'unsaved user buffer\n', { isDirty: true });
     ctx.mock.workspaceState.textDocuments.push(dirtyDoc);
 
     const cleanStaleFile = path.join(ctx.scratch.workspace, 'clean-stale.txt');
     const cleanAfter = 'agent cleaned version\n';
     fs.writeFileSync(cleanStaleFile, cleanAfter, 'utf8');
-    const cleanStaleDoc = makeMockDocument(cleanStaleFile, 'old clean view\n', { isDirty: false });
+    const cleanStaleDoc = makeMockDocument(canonical(cleanStaleFile), 'old clean view\n', { isDirty: false });
     ctx.mock.workspaceState.textDocuments.push(cleanStaleDoc);
 
     await sendChange(ctx.endpoint, makeFrame(ctx, dirtyFile, 'old\n', dirtyAfter));
