@@ -1,10 +1,10 @@
 # Gentle Live Edits
 
 Receive Pi / Gentle Shell `write` and `edit` results over a local socket and
-open a **read-only red/green inline review** of each changed file in VS Code.
-Removed lines appear in red immediately above added lines in green, with
-concise unchanged context. The extension never applies edits, saves, reverts,
-offers Accept/Discard, or steals focus.
+highlight changes **inside the real editable file** in VS Code. Added or changed
+lines get a green whole-line background; removed text appears in a red anchor or
+modified-line hover. There is no separate read-only review tab, and the extension
+never applies edits, saves, reverts, offers Accept/Discard, or steals focus.
 
 ## Install
 
@@ -22,8 +22,8 @@ offers Accept/Discard, or steals focus.
   ```bash
   cd vscode
   npm test
-  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.3.0.vsix
-  code --install-extension ../gentle-live-vscode-0.3.0.vsix
+  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
+  code --install-extension ../gentle-live-vscode-0.4.0.vsix
   ```
 
 The extension has no runtime dependencies and makes no external network calls.
@@ -40,34 +40,66 @@ The extension has no runtime dependencies and makes no external network calls.
    ```
 
    Then run `/reload` in Pi or start a new Pi session.
-4. Make a Pi `write` or `edit`. The saved file opens or reveals in VS Code
-   (preserving focus) and its **Gentle Live Review** panel opens or reveals
-   automatically.
-5. Navigate with the review panel's `Previous` / `Next` buttons, the Command
-   Palette commands, or the view-scoped chords below.
+4. Make a Pi `write` or `edit`. The saved file opens or reveals in an editable
+   editor (`preview: false`, `preserveFocus: true`) and highlights update in
+   place. Hover the red anchor or modified-line accent to read removed lines.
+5. Navigate with the editor title buttons, palette commands, or editor chords
+   below. Clear highlights with `Space L C` or `Gentle Live: Clear Highlights`.
 
 ## Controls
 
 | Control | Action |
 | --- | --- |
 | `Gentle Live: Start` | Bind the local address and start listening. |
-| `Gentle Live: Stop` | Close review panels, clear session state, and release the address. |
+| `Gentle Live: Stop` | Clear all highlights/session state and release the address. |
 | `Gentle Live: Status` | Show listener state and counts. |
-| `Gentle Live: Previous Change` / `Previous` button | Move to the previous review hunk with wrap-around. |
-| `Gentle Live: Next Change` / `Next` button | Move to the next review hunk with wrap-around. |
-| `[` then `h` | Previous change while the review panel is focused (`activeWebviewPanelId == 'gentleLive.review'`). |
-| `]` then `h` | Next change while the review panel is focused. |
+| `Gentle Live: Previous Change` / editor title Previous button | Move the real editor selection to the previous change hunk, wrapping around. |
+| `Gentle Live: Next Change` / editor title Next button | Move the real editor selection to the next change hunk, wrapping around. |
+| `Gentle Live: Clear Highlights` / editor title clear button | Clear all current highlights, session state, and `gentleLive.hasChanges`. |
+| `[` then `h` | Previous change while the editor is focused in normal Neovim mode and the active file has changes (`editorTextFocus && neovim.mode == normal && gentleLive.hasChanges`). |
+| `]` then `h` | Next change with the same scope. |
+| `Space` then `L` then `C` | Clear highlights with the same scope (`space l c`). |
 
-Navigation only selects and reveals inside the review webview; it never opens,
-saves, or edits files.
+Editor title buttons appear only when the active editor has tracked changes
+(`gentleLive.hasChanges`). Navigation moves `editor.selection` to the target
+line and reveals it centered only when outside the viewport; it never opens,
+saves, or edits files. Files stay fully editable by the user.
 
-## Session accumulation
+## Highlights and removed text
+
+- **Added changed lines:** whole-line green background using
+  `diffEditor.insertedLineBackground`.
+- **Replacement:** green added lines plus a red modified accent using
+  `diffEditor.removedTextBackground`; hover shows the removed lines.
+- **Pure deletion:** red anchor nearest the deletion point (including EOF and
+  empty-file cases) using `diffEditor.removedLineBackground` and
+  `diffEditor.removedTextBackground`; hover shows removed text.
+- **Newline-only change:** a red anchor and hover on the nearest line describe
+  the EOF newline change; it remains navigable.
+- **Theme-aware:** all colors use VS Code diff theme colors, not custom color
+  contributions.
+
+Stable VS Code APIs cannot render editable removed rows inside a real file
+without proposing new APIs or altering document text. Removed lines therefore
+appear in a hover attached to the affected line/range, never as fake inserted
+lines. The hover uses `MarkdownString` with `supportHtml: false` and
+`isTrusted: false`; source text is appended as literal text (so HTML, backticks,
+and command-like strings stay literal) and is bounded to 20 lines and 300
+characters per line with a truncation note.
+
+## Session accumulation and invalidation
 
 Each canonical file keeps its first valid `before` baseline and latest valid
-`after` for the current listener session. Exact line content, including empty
-rows, is preserved. A replacement renders all removed lines before added lines;
-unrelated lines stay as context. State and panels stay until `Stop`,
-deactivation, or the file becomes dirty or stale.
+`after` for the current listener session, bounded per session. Line ranges are
+recomputed against the latest `after`, so decorations and navigation stay
+aligned after inserts, deletions, or shifts. Decorations refresh on every visible
+editor for the document and when active/visible editors change.
+
+Manual user edits, dirty buffers, or unrelated changes to a tracked document
+clear that file's highlights and session immediately—stale marks are never left
+behind. `Clear Highlights` clears all current highlights, session state, and
+`gentleLive.hasChanges` without stopping the listener. `Stop`, deactivation, and
+disposal clear all decorations/types, state, commands, and listeners.
 
 ## Address and custom endpoint
 
@@ -77,10 +109,10 @@ deactivation, or the file becomes dirty or stale.
 | Linux/macOS | `$XDG_CACHE_HOME/nvim/gentle-live.sock` (local Unix domain socket) |
 
 Both the sender and receiver use the same default. `GENTLE_LIVE_SOCKET`
-overrides the address on both sides; set it before launching both Pi and
-VS Code. Only a local Windows named pipe (`\\.\pipe\...`) or an absolute local
-Unix socket path is accepted. TCP URLs, host:port values, and remote/UNC
-addresses are rejected.
+overrides the address on both sides; set it before launching both Pi and VS
+Code. Only a local Windows named pipe (`\\.\pipe\...`) or an absolute local Unix
+socket path is accepted. TCP URLs, host:port values, and remote/UNC addresses are
+rejected.
 
 ## One listener at a time
 
@@ -99,11 +131,11 @@ binds it again.
 | Transport | One newline-terminated JSON `{kind:"change",project,path,before,after}` per local connection. Malformed, incomplete, wrong-kind, invalid-UTF-8, or oversized frames are ignored. |
 | Containment | `project` must exactly match a canonical workspace folder root. `path` must be a local absolute path inside that root after `realpath`; `..` traversal, sibling prefixes, directories, symlinks escaping the root, devices, and UNC/remote paths are rejected. |
 | Content checks | The target must be a regular local file within size bounds; disk bytes must exactly match `after` (stale events ignored). Binary/NUL or non-UTF-8 files are ignored. |
-| Unsaved work | Dirty open documents, stale clean documents, and documents whose content does not match `after` are rejected without opening, revealing, saving, reverting, or applying edits. Dirty or stale reviews are closed or suppressed; navigation is a no-op. |
-| Private paths | Credential/private paths are never opened or shown in review: `.git`, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.npm`, `.yarn`, `.pki`, `.password-store`, `secrets`, `credentials`, `.1password`, `.bitwarden`, `gcloud`, `.terraform`; `.env` and any `.env*` prefix; `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`; key/credential names; and suffixes such as `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.kdbx`, `.gpg`, `.crt`. |
-| Review view | A dedicated read-only `gentleLive.review` WebviewPanel titled `Gentle Live Review: <name>` opens or reveals with `preserveFocus: true`, reused per file. Removed rows are red above green added rows with a `-`/`+`/space gutter and concise context, using editor theme diff colors. No Accept/Discard, edit, save, rollback, or diff-setting change exists. |
-| Rendering security | Static HTML/CSS/JS shell with a restrictive CSP (`default-src 'none'`; nonce-based styles/scripts, no network, no eval). Event content and paths are sent as structured messages and rendered only with DOM `textContent`; never embedded in HTML or command/resource URIs. `enableCommandUris` is false, `localResourceRoots` is empty, and webview messages accept only typed static `ready` and `navigate` events. |
-| Resource bounds | At most 8 concurrent connections, 2 s connection timeout, 1 MiB frame, 256 KiB per file/payload side (512 KiB total), 200 review rows per file session, 50 tracked documents/panels, and bounded diff work. Panels and state are disposed/cleared on `Stop`/deactivation. |
+| Unsaved work | Dirty open documents, stale clean documents, and documents whose content does not match `after` are rejected without opening, revealing, saving, reverting, or applying edits. Manual edits/unrelated changes clear that file's highlights and session; navigation is a no-op. |
+| Private paths | Credential/private paths are never opened or highlighted: `.git`, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.npm`, `.yarn`, `.pki`, `.password-store`, `secrets`, `credentials`, `.1password`, `.bitwarden`, `gcloud`, `.terraform`; `.env` and any `.env*` prefix; `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`; key/credential names; and suffixes such as `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.kdbx`, `.gpg`, `.crt`. |
+| In-editor decorations | Stable `TextEditorDecorationType`/`setDecorations` on the real editable editor opened with `preview: false` and `preserveFocus: true`. No `WebviewPanel`, review tab, fake inserted lines, Accept/Discard, write, save, revert, rollback, or diff-setting change exists. Decoration types are disposed on `Stop`/deactivation. |
+| Hover rendering | `MarkdownString` with `supportHtml: false` and `isTrusted: false`; arbitrary removed lines are appended with literal text (`appendText`), never raw HTML or command URIs; bounded to 20 lines and 300 characters per line with an explicit truncation note. |
+| Resource bounds | At most 8 concurrent connections, 2 s connection timeout, 1 MiB frame, 256 KiB per file/payload side (512 KiB total), 200 highlighted decoration lines per file session, 50 tracked documents, and bounded diff work. Decorations, types, and state are disposed/cleared on `Stop`/deactivation. |
 | Diagnostics | Status and counts only; payload content and file paths are never logged or stored in extension settings/storage. |
 
 ## Ignored cases
@@ -115,11 +147,11 @@ binds it again.
   missing or deleted file.
 - Dirty editor buffers with unsaved changes, and clean documents whose content
   is still stale.
-- Manual or unrelated external changes that break the tracked change chain;
-  stale reviews close and the next matching Pi event restarts that file's
-  baseline.
-- Navigation in files without safe hunks, dirty documents, stale entries, or
-  inactive sessions.
+- Manual or unrelated changes that break the tracked change chain; that file's
+  highlights/session clear and the next matching Pi event starts a new baseline.
+- Navigation in files without safe hunks or active tracked changes.
+- Removing text as editable rows: removed content is hover-only by stable-API
+  design.
 - Credential/private paths, binary files, files over 256 KiB, symlinks escaping
   the workspace, directories, devices, and UNC/remote paths.
 - Malformed, incomplete, oversized, or unexpected frames and connections beyond
@@ -136,13 +168,17 @@ binds it again.
   window or Neovim), then run `Gentle Live: Start`.
 - **Invalid endpoint:** set `GENTLE_LIVE_SOCKET` to a local named pipe on
   Windows or a local Unix socket path, and restart both sides.
-- **No review appears:** confirm the Pi session project root matches the
-  workspace folder, the file is not dirty/stale/private/binary/over 256 KiB,
-  and the sender log at `~/.pi/agent/gentle-live.log` shows a `sent` line
-  (`GENTLE_LIVE_LOG=0` disables sender logging).
-- **Review closed unexpectedly:** an unsaved edit or clean external change
-  invalidated the tracked change chain; the next matching Pi event starts a new
-  baseline for that file.
+- **No highlights appear:** confirm the Pi session project root matches the
+  workspace folder, the active file has tracked changes, and the file is not
+  dirty/stale/private/binary/over 256 KiB. Check the sender log at
+  `~/.pi/agent/gentle-live.log` for a `sent` line (`GENTLE_LIVE_LOG=0` disables
+  sender logging).
+- **Removed lines are not visible as red rows:** that is the stable-API
+  limitation; hover the red anchor or modified-line accent instead.
+- **Highlights disappeared unexpectedly:** an unsaved edit or unrelated change
+  cleared that file's change chain; the next matching Pi event starts a new
+  baseline. Press `Space L C` or run `Gentle Live: Clear Highlights` to clear
+  intentionally.
 
 ## Source, docs, and license
 

@@ -24,34 +24,42 @@ const endpoint =
 let emitted = false;
 let stopped = false;
 let receiver;
+let mock;
 
 function emit(event) {
   process.stdout.write(`${JSON.stringify(event)}\n`);
 }
 
-const mock = createMockHost({
+function decorationSummary() {
+  return mock.decorationTypes.map((type) => ({
+    backgroundColor: type.options && type.options.backgroundColor ? type.options.backgroundColor.id : null,
+    borderColor: type.options && type.options.borderColor ? type.options.borderColor.id : null,
+    isWholeLine: Boolean(type.options && type.options.isWholeLine),
+    disposed: type.disposed,
+  }));
+}
+
+mock = createMockHost({
   workspaceRoot: workspace,
-  onWebviewPost: ({ panel, message }) => {
-    if (emitted || !message || message.type !== 'review') return;
+  onDecoration: (editor, type, ranges) => {
+    if (emitted) return;
+    const backgroundColor = type.options && type.options.backgroundColor && type.options.backgroundColor.id;
+    if (backgroundColor !== 'diffEditor.insertedLineBackground') return;
+    if (!Array.isArray(ranges) || ranges.length === 0) return;
     emitted = true;
     const show = mock.workspaceState.showCalls.at(-1);
-    const reveal = panel.revealCalls.at(-1);
     emit({
-      event: 'review',
+      event: 'highlight',
       endpoint,
       workspace,
       file,
-      panelType: panel.viewType,
-      panelTitle: panel.title,
-      rows: message.rows,
-      hunkCount: message.hunkCount,
-      activeHunk: message.activeHunk,
-      truncated: message.truncated,
-      filePath: message.filePath,
+      filePath: editor.document.uri.fsPath,
+      addedLines: ranges.map((option) => (option && option.range ? option.range.start.line : null)),
+      isWholeLine: Boolean(type.options.isWholeLine),
+      decorations: decorationSummary(),
       showPreserveFocus: Boolean(show && show.options && show.options.preserveFocus),
       openWithPreviewFalse: Boolean(show && show.options && show.options.preview === false),
-      revealPreserveFocus: Boolean(reveal && reveal.preserveFocus),
-      enableCommandUris: Boolean(panel.options && panel.options.enableCommandUris),
+      webviewPanelCalls: mock.webviewPanelCalls.length,
       applyEdits: mock.workspaceState.applyEditCalls.length,
       saves: mock.workspaceState.textDocuments.reduce((total, doc) => total + doc.saveCalls, 0),
     });
@@ -64,6 +72,13 @@ async function stop() {
   try {
     if (receiver) await receiver.dispose();
   } finally {
+    const decorationsCleared =
+      mock.editors.length > 0 &&
+      mock.editors.every((editor) =>
+        [...editor.decorations.values()].every((ranges) => Array.isArray(ranges) && ranges.length === 0)
+      );
+    const decorationTypesDisposed =
+      mock.decorationTypes.length > 0 && mock.decorationTypes.every((type) => type.disposed);
     try {
       fs.rmSync(scratch, { recursive: true, force: true });
     } catch {
@@ -72,7 +87,9 @@ async function stop() {
     emit({
       event: 'stopped',
       removed: !fs.existsSync(scratch),
-      panelsDisposed: mock.webviewPanels.length > 0 && mock.webviewPanels.every((panel) => panel.disposed),
+      decorationsCleared,
+      decorationTypesDisposed,
+      webviewPanelCalls: mock.webviewPanelCalls.length,
       scratch,
     });
     process.exit(0);

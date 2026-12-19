@@ -82,6 +82,30 @@ class MockDecorationType {
   }
 }
 
+class MockMarkdownString {
+  constructor(value = '') {
+    this.value = String(value);
+    this.isTrusted = false;
+    this.supportHtml = false;
+    this.appendTextCalls = [];
+    this.appendMarkdownCalls = [];
+  }
+
+  appendText(value) {
+    const text = String(value);
+    this.appendTextCalls.push(text);
+    this.value += text.replace(/[\\`*_{}[\]()#+\-.!]/g, '\\$&');
+    return this;
+  }
+
+  appendMarkdown(value) {
+    const markdown = String(value);
+    this.appendMarkdownCalls.push(markdown);
+    this.value += markdown;
+    return this;
+  }
+}
+
 function samePath(a, b) {
   if (process.platform === 'win32') {
     return a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase();
@@ -155,6 +179,7 @@ function createMockHost(options = {}) {
   const host = {
     onDecoration: options.onDecoration || null,
     ThemeColor: MockThemeColor,
+    MarkdownString: MockMarkdownString,
     Range: MockRange,
     Position: MockPosition,
     Selection: MockSelection,
@@ -192,116 +217,11 @@ function createMockHost(options = {}) {
   const statusItems = [];
   const decorationTypes = [];
   const editors = [];
-  const webviewPanels = [];
+  const webviewPanelCalls = [];
 
-  host.window.createWebviewPanel = (viewType, title, showOptions, panelOptions) => {
-    let html = '';
-    const htmlHistory = [];
-    const postedMessages = [];
-    const receiveListeners = new Set();
-    const disposeListeners = new Set();
-    const viewStateListeners = new Set();
-    const revealCalls = [];
-    const asWebviewUriCalls = [];
-    const webview = {
-      cspSource: 'vscode-webview-test',
-      options: panelOptions,
-      get html() {
-        return html;
-      },
-      set html(value) {
-        html = String(value);
-        htmlHistory.push(html);
-      },
-      postMessage(message) {
-        postedMessages.push(message);
-        if (typeof options.onWebviewPost === 'function') {
-          options.onWebviewPost({ panel, message });
-        }
-        return Promise.resolve(true);
-      },
-      onDidReceiveMessage(listener) {
-        receiveListeners.add(listener);
-        return {
-          dispose() {
-            receiveListeners.delete(listener);
-          },
-        };
-      },
-      asWebviewUri(uri) {
-        asWebviewUriCalls.push(uri);
-        return uri;
-      },
-    };
-    const panel = {
-      viewType,
-      title,
-      options: panelOptions,
-      showOptions,
-      webview,
-      htmlHistory,
-      postedMessages,
-      revealCalls,
-      asWebviewUriCalls,
-      active: false,
-      visible: false,
-      disposed: false,
-      disposeCalls: 0,
-      reveal(viewColumn, preserveFocus) {
-        revealCalls.push({ viewColumn, preserveFocus });
-        panel.visible = true;
-        if (preserveFocus !== true) {
-          panel.active = true;
-          for (const other of webviewPanels) {
-            if (other !== panel) other.active = false;
-          }
-        }
-      },
-      onDidDispose(listener) {
-        disposeListeners.add(listener);
-        return {
-          dispose() {
-            disposeListeners.delete(listener);
-          },
-        };
-      },
-      onDidChangeViewState(listener) {
-        viewStateListeners.add(listener);
-        return {
-          dispose() {
-            viewStateListeners.delete(listener);
-          },
-        };
-      },
-      dispose() {
-        if (panel.disposed) return;
-        panel.disposed = true;
-        panel.disposeCalls += 1;
-        panel.visible = false;
-        panel.active = false;
-        for (const listener of [...disposeListeners]) listener();
-        disposeListeners.clear();
-        receiveListeners.clear();
-        viewStateListeners.clear();
-      },
-      sendMessageForTest(message) {
-        for (const listener of [...receiveListeners]) listener(message);
-      },
-      setActiveForTest(value) {
-        panel.active = Boolean(value);
-        if (panel.active) {
-          for (const other of webviewPanels) {
-            if (other !== panel) other.active = false;
-          }
-        }
-        for (const listener of [...viewStateListeners]) listener({ webviewPanel: panel });
-      },
-      fireViewStateForTest() {
-        for (const listener of [...viewStateListeners]) listener({ webviewPanel: panel });
-      },
-    };
-    webviewPanels.push(panel);
-    return panel;
+  host.window.createWebviewPanel = (...args) => {
+    webviewPanelCalls.push(args);
+    throw new Error('createWebviewPanel must not be used');
   };
 
   host.window.createStatusBarItem = (alignment, priority) => {
@@ -333,16 +253,17 @@ function createMockHost(options = {}) {
     return type;
   };
 
-  host.window.showTextDocument = async (document, showOptions) => {
-    workspaceState.showCalls.push({ document, options: showOptions });
+  const createEditor = (document, { visible = true } = {}) => {
     let currentSelection = new MockSelection(0, 0, 0, 0);
     const selectionAssignments = [];
+    const lastLine = Math.max(0, (document.lineCount || 1) - 1);
     const editor = {
       document,
       decorationCalls: [],
       decorations: new Map(),
       revealCalls: [],
       selectionAssignments,
+      visibleRanges: [new MockRange(0, 0, lastLine, 0)],
       setDecorations(type, ranges) {
         const copy = Array.isArray(ranges) ? ranges.slice() : ranges;
         editor.decorationCalls.push({ type, ranges: copy });
@@ -365,7 +286,16 @@ function createMockHost(options = {}) {
       },
     });
     editors.push(editor);
-    if (!visibleTextEditors.includes(editor)) visibleTextEditors.push(editor);
+    if (visible && !visibleTextEditors.includes(editor)) visibleTextEditors.push(editor);
+    return editor;
+  };
+
+  host.window.showTextDocument = async (document, showOptions) => {
+    workspaceState.showCalls.push({ document, options: showOptions });
+    let editor = visibleTextEditors.find((candidate) => candidate.document === document);
+    if (!editor) editor = editors.find((candidate) => candidate.document === document);
+    if (!editor) editor = createEditor(document);
+    else if (!visibleTextEditors.includes(editor)) visibleTextEditors.push(editor);
     return editor;
   };
 
@@ -456,17 +386,9 @@ function createMockHost(options = {}) {
     decorationTypes,
     editors,
     visibleTextEditors,
-    webviewPanels,
+    webviewPanelCalls,
     contextCalls,
-    fireWebviewMessage(panel, message) {
-      panel.sendMessageForTest(message);
-    },
-    fireWebviewReady(panel) {
-      panel.sendMessageForTest({ type: 'ready' });
-    },
-    postedReviews(panel) {
-      return panel.postedMessages.filter((message) => message && message.type === 'review');
-    },
+    createEditor,
     getContext(key = 'gentleLive.hasChanges') {
       return contexts.get(key);
     },
@@ -481,9 +403,9 @@ function createMockHost(options = {}) {
       }
       for (const listener of [...visibleListeners]) listener(visibleTextEditors);
     },
-    fireDocumentChange(document) {
+    fireDocumentChange(document, contentChanges = []) {
       for (const listener of [...documentListeners]) {
-        listener({ document, contentChanges: [] });
+        listener({ document, contentChanges });
       }
     },
     listenerCounts() {
@@ -593,6 +515,7 @@ module.exports = {
   MockUri,
   MockRange,
   MockDecorationType,
+  MockMarkdownString,
   createMockHost,
   createScratchWorkspace,
   makeMockDocument,

@@ -1,15 +1,17 @@
 # Gentle Live Edits
 
-Stream Pi / Gentle Shell `write` and `edit` results to VS Code and review each
-saved file as a read-only red/green inline diff, without applying, saving, or
-stealing focus.
+Stream Pi / Gentle Shell `write` and `edit` results to VS Code and highlight each
+changed file **inside the real editable editor**: green whole-line added/changed
+highlights, red deletion/modified anchors, and removed text in a safe hover. The
+extension never applies, saves, reverts, or steals focus, and it creates no
+separate read-only review tab.
 
 This repository contains both halves of Gentle Live:
 
 | Part | Location | What it does |
 | --- | --- | --- |
 | Pi / Gentle Shell sender | repository root (`extensions/gentle-live-edits.ts`) | Sends successful `write`/`edit` snapshots to the local Gentle Live address. |
-| VS Code receiver | `vscode/` | Opens or reveals a read-only review with removed lines in red above added lines in green. |
+| VS Code receiver | `vscode/` | Opens or reveals the editable file with stable in-editor green/red highlights and removed lines in hover. |
 
 ## Quick start (Gentle Shell / Pi + VS Code)
 
@@ -28,14 +30,16 @@ This repository contains both halves of Gentle Live:
      build locally from `vscode/` (see [Local VSIX](#local-vsix)).
 
    ```bash
-   code --install-extension gentle-live-vscode-0.3.0.vsix
+   code --install-extension gentle-live-vscode-0.4.0.vsix
    ```
 
 4. **Open the same project folder** in a trusted VS Code window. The status bar
    should show `Gentle Live: listening`.
 
 5. **Use Pi normally.** A successful `write` or `edit` opens or reveals the saved
-   file and its read-only **Gentle Live Review** panel, preserving VS Code focus.
+   file in an editable editor, preserving VS Code focus, and updates highlights
+   in place. Hover a red deletion anchor or modified-line accent to read removed
+   lines.
 
 Only one receiver may listen on the shared address at a time. If Neovim or
 another VS Code window already owns it, stop that receiver, then run
@@ -45,13 +49,23 @@ another VS Code window already owns it, stop that receiver, then run
 
 | Action | How |
 | --- | --- |
-| Navigate changes in the review | `Previous` / `Next` buttons, or `Gentle Live: Previous Change` / `Gentle Live: Next Change` |
-| Keyboard navigation | While the review panel is focused: `[` then `h` (previous), `]` then `h` (next) |
+| Navigate changes in the active file | Editor title `Previous` / `Next` buttons, or `Gentle Live: Previous Change` / `Gentle Live: Next Change` |
+| Clear current highlights | Editor title clear button, `Gentle Live: Clear Highlights`, or `Space L C` |
+| Keyboard navigation | With the editor focused in normal Neovim mode and the active file changed: `[` then `h` (previous), `]` then `h` (next), `Space` then `L` then `C` (clear) |
 | Control the receiver | `Gentle Live: Start`, `Gentle Live: Stop`, `Gentle Live: Status` |
 
-`Stop` closes review panels and clears the accumulated session. Changes for the
-same file accumulate from its first valid baseline until `Stop`, deactivation,
-or the file becomes dirty/stale.
+Editor title buttons and `gentleLive.hasChanges` appear only when the active
+editor has tracked changes. Navigation moves the real editor selection (and
+wraps around) without writing or saving; it reveals the target centered only
+when outside the viewport. `Clear Highlights` clears all current highlights,
+session state, and the context flag without stopping the listener. `Stop` and
+deactivation clear all decorations/types and accumulated session state. Changes
+for the same file accumulate from its first valid baseline to its latest valid
+`after`.
+
+**Stable-API limitation:** removed lines appear in a hover attached to the
+relevant line/range, not as editable red rows or fake inserted lines. The file
+text is never altered.
 
 ## How the sender behaves
 
@@ -91,19 +105,21 @@ fails with `EACCES`.
   loaded and on which address, which paths were staged and sent, and why events
   were skipped. `GENTLE_LIVE_LOG=0` disables the log. No `sent` line means the
   sender skipped or could not reach the address.
-- **Receiver safety:** reviews never apply edits, save, revert, or offer
-  Accept/Discard. Dirty buffers, stale content, private/credential paths,
-  binary files, and files over 256 KiB are ignored. See
-  [`vscode/README.md`](vscode/README.md) for the full behavior and security
-  bounds.
+- **Receiver safety:** highlights never apply edits, save, revert, or offer
+  Accept/Discard. Dirty buffers, stale content, manual/unrelated changes that
+  break a tracked file's chain, private/credential paths, binary files, and
+  files over 256 KiB are ignored or cleared. Removed lines are shown in a
+  bounded, literal `MarkdownString` hover (no raw HTML); added lines and red
+  zones use VS Code theme diff colors. See [`vscode/README.md`](vscode/README.md)
+  for the full behavior and security bounds.
 
 ## Local VSIX
 
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.3.0.vsix
-code --install-extension ../gentle-live-vscode-0.3.0.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
+code --install-extension ../gentle-live-vscode-0.4.0.vsix
 ```
 
 The extension has no runtime dependencies and makes no external network calls.

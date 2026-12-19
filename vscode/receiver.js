@@ -5,8 +5,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
-const { diffReview, normalizeNewlines } = require('./diff');
-const { createReviewManager, REVIEW_TITLE_PREFIX } = require('./inline-review');
+const { diffHighlights, normalizeNewlines, splitFileLines } = require('./diff');
 
 const DEFAULT_PIPE = '\\\\.\\pipe\\gentle-live';
 
@@ -24,6 +23,8 @@ const DEFAULTS = {
 };
 
 const DEFAULT_CONTEXT_LINES = 2;
+const MAX_HOVER_LINES = 20;
+const MAX_HOVER_LINE_CHARS = 300;
 
 const BANNED_DIRECTORIES = new Set([
   '.git',
@@ -265,10 +266,11 @@ function createReceiver(host, options = {}) {
     errorNotified: false,
   };
 
-  let reviewManager = null;
+  let decorationTypes = null;
   let statusBar = null;
   let disposables = [];
   let eventDisposables = [];
+  const decoratedEditors = new Set();
   const activeWaits = new Set();
   const pendingSyncTargets = new Map();
   let contextValue = null;
@@ -354,13 +356,6 @@ function createReceiver(host, options = {}) {
       statusBar.command = 'gentleLive.status';
       statusBar.show();
     }
-    if (!reviewManager) {
-      reviewManager = createReviewManager(host, {
-        onNavigate: (key, direction) => {
-          navigateReview(key, direction);
-        },
-      });
-    }
     if (disposables.length === 0) {
       const register = (name, handler) => {
         const registration = host.commands.registerCommand(name, handler);
@@ -378,6 +373,10 @@ function createReceiver(host, options = {}) {
       });
       register('gentleLive.previous', async () => navigate(-1));
       register('gentleLive.next', async () => navigate(1));
+      register('gentleLive.clear', async () => {
+        clearHighlights();
+        return true;
+      });
     }
     updateStatusBar();
   }
@@ -442,48 +441,199 @@ function createReceiver(host, options = {}) {
     return text !== null && text === entry.lastAfter;
   }
 
-  function reviewTitle(entry) {
-    const base = entry && entry.canonicalFile ? path.basename(entry.canonicalFile) : '';
-    return base ? `${REVIEW_TITLE_PREFIX}: ${base}` : REVIEW_TITLE_PREFIX;
+  function makeLineRange(line, afterLines) {
+    const lineCount = Math.max(1, afterLines.length);
+    const index = Math.max(0, Math.min(lineCount - 1, line));
+    const text = afterLines[index] || '';
+    return new host.Range(index, 0, index, text.length);
   }
 
-  function reviewPayload(entry) {
-    const diff = entry.diff || { rows: [], hunks: [], truncated: false };
-    const hunkCount = Array.isArray(diff.hunks) ? diff.hunks.length : 0;
-    let activeHunk = Number.isInteger(entry.activeHunk) ? entry.activeHunk : 0;
-    if (hunkCount === 0 || activeHunk < 0 || activeHunk >= hunkCount) activeHunk = 0;
-    return {
-      filePath: entry.canonicalFile,
-      rows: Array.isArray(diff.rows) ? diff.rows : [],
-      hunkCount,
-      activeHunk,
-      truncated: Boolean(diff.truncated),
+  function buildRemovedHover(segment) {
+    const md = new host.MarkdownString();
+    md.isTrusted = false;
+    md.supportHtml = false;
+    if (segment.kind === 'newline') {
+      md.appendMarkdown(`**Gentle Live:** EOF: final newline ${segment.newlineKind}.`);
+      return md;
+    }
+    const removed = Array.isArray(segment.removedLines) ? segment.removedLines : [];
+    md.appendMarkdown('**Gentle Live — removed lines**\n\n');
+    const lineLimit = Math.min(removed.length, MAX_HOVER_LINES);
+    for (let index = 0; index < lineLimit; index += 1) {
+      const text = String(removed[index]);
+      md.appendMarkdown('- ');
+      if (text.length > MAX_HOVER_LINE_CHARS) {
+        md.appendText(text.slice(0, MAX_HOVER_LINE_CHARS));
+        md.appendMarkdown(` … (line truncated, ${text.length} chars)\n`);
+      } else {
+        md.appendText(text);
+        md.appendMarkdown('\n');
+      }
+    }
+    if (removed.length > MAX_HOVER_LINES) {
+      const more = removed.length - MAX_HOVER_LINES;
+      md.appendMarkdown(
+        `\n… and ${more} more removed line${more === 1 ? '' : 's'} (truncated).`
+      );
+    }
+    return md;
+  }
+
+  function buildPlanDecorations(entry) {
+    const plan = entry.highlights || { hunks: [], truncated: false, omittedLines: 0 };
+    const afterLines = splitFileLines(entry.lastAfter);
+    const added = [];
+    const anchor = [];
+    const accent = [];
+    for (const hunk of plan.hunks || []) {
+      for (const segment of hunk.segments || []) {
+        for (const addedLine of segment.addedLines || []) {
+          added.push({ range: makeLineRange(addedLine.line, afterLines) });
+        }
+        if (segment.kind === 'delete' || segment.kind === 'newline' || segment.kind === 'replace') {
+          const option = {
+            range: makeLineRange(segment.anchorLine, afterLines),
+            hoverMessage: buildRemovedHover(segment),
+          };
+          if (segment.kind === 'replace') accent.push(option);
+          else anchor.push(option);
+        }
+      }
+    }
+    if (plan.truncated) {
+      const suffix = plan.omittedLines > 0 ? ` (${plan.omittedLines} omitted)` : '';
+      const noteMarkdown = `**Gentle Live:** more changes were truncated at the highlight limit${suffix}.`;
+      const target = accent[accent.length - 1] || anchor[anchor.length - 1] || added[added.length - 1];
+      if (target) {
+        if (target.hoverMessage) {
+          target.hoverMessage.appendMarkdown(`\n\n${noteMarkdown}`);
+        } else {
+          const md = new host.MarkdownString();
+          md.isTrusted = false;
+          md.supportHtml = false;
+          md.appendMarkdown(noteMarkdown);
+          target.hoverMessage = md;
+        }
+      }
+    }
+    return { added, anchor, accent };
+  }
+
+  function ensureDecorationTypes() {
+    if (decorationTypes) return decorationTypes;
+    if (
+      !host.window ||
+      typeof host.window.createTextEditorDecorationType !== 'function' ||
+      typeof host.ThemeColor !== 'function'
+    ) {
+      return null;
+    }
+    decorationTypes = {
+      added: host.window.createTextEditorDecorationType({
+        backgroundColor: new host.ThemeColor('diffEditor.insertedLineBackground'),
+        isWholeLine: true,
+      }),
+      removedAnchor: host.window.createTextEditorDecorationType({
+        backgroundColor: new host.ThemeColor('diffEditor.removedLineBackground'),
+        border: '1px solid',
+        borderColor: new host.ThemeColor('diffEditor.removedTextBackground'),
+        isWholeLine: true,
+      }),
+      modifiedAccent: host.window.createTextEditorDecorationType({
+        border: '1px solid',
+        borderColor: new host.ThemeColor('diffEditor.removedTextBackground'),
+        isWholeLine: true,
+      }),
     };
+    return decorationTypes;
   }
 
-  function refreshEntryReview(entry, key) {
-    entry.diff = diffReview(entry.baseline, entry.lastAfter, {
-      maxRows: settings.maxHighlightLines,
+  function disposeDecorationTypes() {
+    const types = decorationTypes;
+    decorationTypes = null;
+    if (!types) return;
+    for (const type of Object.values(types)) {
+      try {
+        if (type && typeof type.dispose === 'function') type.dispose();
+      } catch {
+        // Already disposed.
+      }
+    }
+  }
+
+  function collectEditors() {
+    const editors = new Set();
+    const visible = Array.isArray(host.window.visibleTextEditors) ? host.window.visibleTextEditors : [];
+    for (const editor of visible) {
+      if (editor) editors.add(editor);
+    }
+    if (host.window.activeTextEditor) editors.add(host.window.activeTextEditor);
+    for (const editor of decoratedEditors) {
+      if (editor) editors.add(editor);
+    }
+    return [...editors];
+  }
+
+  function clearAllDecorations() {
+    const types = decorationTypes;
+    if (!types) return;
+    for (const editor of collectEditors()) {
+      if (!editor || typeof editor.setDecorations !== 'function') continue;
+      try {
+        editor.setDecorations(types.added, []);
+        editor.setDecorations(types.removedAnchor, []);
+        editor.setDecorations(types.modifiedAccent, []);
+      } catch {
+        // Editor may already be disposed.
+      }
+    }
+    decoratedEditors.clear();
+  }
+
+  function refreshVisibleDecorations() {
+    const types = decorationTypes;
+    if (!types) return;
+    for (const editor of collectEditors()) {
+      if (!editor || !editor.document || typeof editor.setDecorations !== 'function') continue;
+      const key = documentKey(editor.document);
+      const entry = key ? state.tracked.get(key) : null;
+      const decorations =
+        entry && entryMatchesDocument(entry, editor.document)
+          ? buildPlanDecorations(entry)
+          : { added: [], anchor: [], accent: [] };
+      try {
+        editor.setDecorations(types.added, decorations.added);
+        editor.setDecorations(types.removedAnchor, decorations.anchor);
+        editor.setDecorations(types.modifiedAccent, decorations.accent);
+      } catch {
+        // Editor may already be disposed.
+      }
+      decoratedEditors.add(editor);
+    }
+  }
+
+  function refreshEntryHighlights(entry) {
+    entry.highlights = diffHighlights(entry.baseline, entry.lastAfter, {
+      maxLines: settings.maxHighlightLines,
       contextLines: DEFAULT_CONTEXT_LINES,
     });
-    const hunkCount = Array.isArray(entry.diff.hunks) ? entry.diff.hunks.length : 0;
+    const hunkCount = Array.isArray(entry.highlights.hunks) ? entry.highlights.hunks.length : 0;
     if (hunkCount === 0 || entry.activeHunk < 0 || entry.activeHunk >= hunkCount) entry.activeHunk = 0;
-    if (reviewManager) reviewManager.show(key, reviewTitle(entry), reviewPayload(entry));
-  }
-
-  function closeEntryReview(key) {
-    if (reviewManager) reviewManager.close(key);
-  }
-
-  function clearAllReviews() {
-    if (reviewManager) reviewManager.closeAll();
-    state.tracked.clear();
   }
 
   function invalidateEntry(key) {
     if (!state.tracked.has(key)) return;
-    closeEntryReview(key);
     state.tracked.delete(key);
+    refreshVisibleDecorations();
+    updateNavigationContext();
+  }
+
+  function clearHighlights() {
+    state.tracked.clear();
+    if (decorationTypes) refreshVisibleDecorations();
+    else clearAllDecorations();
+    updateNavigationContext();
+    setHasChanges(false);
   }
 
   function touchTracked(key, entry) {
@@ -491,7 +641,6 @@ function createReceiver(host, options = {}) {
     state.tracked.set(key, entry);
     while (state.tracked.size > settings.maxDecoratedDocuments) {
       const oldestKey = state.tracked.keys().next().value;
-      closeEntryReview(oldestKey);
       state.tracked.delete(oldestKey);
     }
   }
@@ -504,26 +653,20 @@ function createReceiver(host, options = {}) {
     if (!entry) return;
     if (!isDocumentClean(document)) {
       invalidateEntry(key);
-      updateNavigationContext();
       return;
     }
     const text = readDocumentText(document);
     if (text === null) {
       invalidateEntry(key);
-      updateNavigationContext();
       return;
     }
     if (text !== entry.lastAfter) {
       const pending = pendingSyncTargets.get(key);
       if (pending && pending.has(text)) return;
-      entry.stale = true;
-      closeEntryReview(key);
-      updateNavigationContext();
+      invalidateEntry(key);
       return;
     }
-    const wasStale = entry.stale;
-    entry.stale = false;
-    if (wasStale) refreshEntryReview(entry, key);
+    refreshVisibleDecorations();
     updateNavigationContext();
   }
 
@@ -534,7 +677,12 @@ function createReceiver(host, options = {}) {
     const key = documentKey(editor.document);
     if (!key) return null;
     const entry = state.tracked.get(key);
-    if (!entry || entry.stale || !entry.diff || !Array.isArray(entry.diff.hunks) || entry.diff.hunks.length === 0) {
+    if (
+      !entry ||
+      !entry.highlights ||
+      !Array.isArray(entry.highlights.hunks) ||
+      entry.highlights.hunks.length === 0
+    ) {
       return null;
     }
     if (!entryMatchesDocument(entry, editor.document)) return null;
@@ -557,26 +705,53 @@ function createReceiver(host, options = {}) {
 
   function updateNavigationContext() {
     const active = getActiveSafeState();
-    setHasChanges(Boolean(active && active.entry.diff && active.entry.diff.hunks.length > 0));
+    setHasChanges(
+      Boolean(active && active.entry.highlights && active.entry.highlights.hunks.length > 0)
+    );
   }
 
-  function navigateReview(key, direction) {
-    if (state.disposed || !state.listening) return false;
-    const entry = state.tracked.get(key);
-    if (!entry || entry.stale || !entry.diff || !Array.isArray(entry.diff.hunks)) return false;
-    const hunkCount = entry.diff.hunks.length;
-    if (hunkCount === 0) return false;
-    if (direction > 0) entry.activeHunk = (entry.activeHunk + 1) % hunkCount;
-    else entry.activeHunk = (entry.activeHunk - 1 + hunkCount) % hunkCount;
-    if (reviewManager) reviewManager.update(key, reviewPayload(entry), reviewTitle(entry));
-    return true;
+  function isRangeVisible(editor, range) {
+    const visible = Array.isArray(editor.visibleRanges) ? editor.visibleRanges : [];
+    if (visible.length === 0) return false;
+    return visible.some((candidate) => {
+      if (!candidate || !candidate.start || !candidate.end) return false;
+      return range.end.line >= candidate.start.line && range.start.line <= candidate.end.line;
+    });
   }
 
   function navigate(direction) {
     if (state.disposed || !state.listening) return false;
-    const key = reviewManager ? reviewManager.getActiveKey() : null;
-    if (!key) return false;
-    return navigateReview(key, direction);
+    const active = getActiveSafeState();
+    if (!active) return false;
+    const { editor, entry } = active;
+    const hunks = entry.highlights.hunks;
+    const hunkCount = hunks.length;
+    if (hunkCount === 0) return false;
+    if (direction > 0) entry.activeHunk = (entry.activeHunk + 1) % hunkCount;
+    else entry.activeHunk = (entry.activeHunk - 1 + hunkCount) % hunkCount;
+    const hunk = hunks[entry.activeHunk] || hunks[0];
+    const afterLines = splitFileLines(entry.lastAfter);
+    const lineCount = Math.max(1, entry.highlights.newLineCount || afterLines.length || 1);
+    const line = Math.max(0, Math.min(lineCount - 1, hunk.anchorLine));
+    const range = makeLineRange(line, afterLines);
+    try {
+      editor.selection = new host.Selection(range.start, range.end);
+    } catch {
+      return false;
+    }
+    if (!isRangeVisible(editor, range)) {
+      try {
+        const revealType =
+          host.TextEditorRevealType && typeof host.TextEditorRevealType.InCenter === 'number'
+            ? host.TextEditorRevealType.InCenter
+            : 1;
+        if (typeof editor.revealRange === 'function') editor.revealRange(range, revealType);
+      } catch {
+        // Revealing is best effort; selection still moved.
+      }
+    }
+    updateNavigationContext();
+    return true;
   }
 
   function waitForDocumentSync(document, after) {
@@ -642,6 +817,7 @@ function createReceiver(host, options = {}) {
         add(
           host.window.onDidChangeActiveTextEditor(() => {
             if (state.disposed || !state.listening) return;
+            refreshVisibleDecorations();
             updateNavigationContext();
           })
         );
@@ -650,6 +826,7 @@ function createReceiver(host, options = {}) {
         add(
           host.window.onDidChangeVisibleTextEditors(() => {
             if (state.disposed || !state.listening) return;
+            refreshVisibleDecorations();
             updateNavigationContext();
           })
         );
@@ -885,17 +1062,7 @@ function createReceiver(host, options = {}) {
             return;
           }
           if (!synced || !isDocumentClean(existing)) {
-            if (!isDocumentClean(existing)) {
-              invalidateEntry(canonicalKey);
-              updateNavigationContext();
-            } else {
-              const entry = state.tracked.get(canonicalKey);
-              if (entry) {
-                entry.stale = true;
-                closeEntryReview(canonicalKey);
-                updateNavigationContext();
-              }
-            }
+            invalidateEntry(canonicalKey);
             ignoreEvent();
             return;
           }
@@ -952,27 +1119,25 @@ function createReceiver(host, options = {}) {
         canonicalFile,
         baseline: normalizedBefore,
         lastAfter: normalizedAfter,
-        diff: { rows: [], hunks: [], truncated: false, firstChangedLine: null },
+        highlights: { hunks: [], truncated: false, omittedLines: 0, newLineCount: 1, firstChangedLine: null },
         activeHunk: 0,
-        stale: false,
       };
     } else if (entry.lastAfter !== normalizedBefore) {
       entry.canonicalFile = canonicalFile;
       entry.baseline = normalizedBefore;
       entry.lastAfter = normalizedAfter;
       entry.activeHunk = 0;
-      entry.stale = false;
     } else {
       entry.canonicalFile = canonicalFile;
       entry.lastAfter = normalizedAfter;
-      entry.stale = false;
     }
+    ensureDecorationTypes();
     touchTracked(canonicalKey, entry);
-    refreshEntryReview(entry, canonicalKey);
+    refreshEntryHighlights(entry);
+    refreshVisibleDecorations();
 
-    const eventDiff = diffReview(normalizedBefore, normalizedAfter, { maxRows: 1, contextLines: 0 });
     const rawRevealLine =
-      eventDiff.firstChangedLine !== null ? eventDiff.firstChangedLine : entry.diff.firstChangedLine;
+      entry.highlights.hunks.length > 0 ? entry.highlights.hunks[0].anchorLine : null;
     if (rawRevealLine !== null && typeof editor.revealRange === 'function') {
       try {
         const lineCount =
@@ -983,7 +1148,7 @@ function createReceiver(host, options = {}) {
           : 2;
         editor.revealRange(new host.Range(revealLine, 0, revealLine, 0), revealType);
       } catch {
-        // Revealing is best effort; opening and review still count.
+        // Revealing is best effort; opening and decorations still count.
       }
     }
     updateNavigationContext();
@@ -1326,7 +1491,9 @@ function createReceiver(host, options = {}) {
       }
     }
     state.connections.clear();
-    clearAllReviews();
+    state.tracked.clear();
+    clearAllDecorations();
+    disposeDecorationTypes();
     updateNavigationContext();
     if (server) await closeServer(server);
     if (platform !== 'win32' && state.socketPath) {
@@ -1386,11 +1553,9 @@ function createReceiver(host, options = {}) {
       }
     }
     state.connections.clear();
-    clearAllReviews();
-    if (reviewManager) {
-      reviewManager.dispose();
-      reviewManager = null;
-    }
+    state.tracked.clear();
+    clearAllDecorations();
+    disposeDecorationTypes();
     updateNavigationContext();
     if (server) await closeServer(server);
     if (platform !== 'win32' && state.socketPath) {

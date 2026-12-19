@@ -1,3 +1,4 @@
 test/**
 .vscodeignore
 *.vsix
+inline-review.js

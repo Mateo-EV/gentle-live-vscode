@@ -278,6 +278,161 @@ function diffReview(before, after, options = {}) {
   return { rows, hunks, truncated, firstChangedLine };
 }
 
+function diffHighlights(before, after, options = {}) {
+  const oldLines = splitFileLines(before);
+  const newLines = splitFileLines(after);
+  const maxLines =
+    typeof options.maxLines === 'number' && Number.isFinite(options.maxLines) && options.maxLines > 0
+      ? Math.floor(options.maxLines)
+      : 200;
+  const contextLines =
+    typeof options.contextLines === 'number' &&
+    Number.isFinite(options.contextLines) &&
+    options.contextLines >= 0
+      ? Math.min(20, Math.floor(options.contextLines))
+      : DEFAULT_CONTEXT_LINES;
+  const maxDistance =
+    typeof options.maxDistance === 'number' && Number.isFinite(options.maxDistance) && options.maxDistance > 0
+      ? Math.min(4096, Math.floor(options.maxDistance))
+      : MAX_DIFF_DISTANCE;
+  const maxWork =
+    typeof options.maxWork === 'number' && Number.isFinite(options.maxWork) && options.maxWork > 0
+      ? Math.floor(options.maxWork)
+      : MAX_DIFF_WORK;
+
+  const newLineCount = Math.max(1, newLines.length);
+  const clampLine = (value) => Math.max(0, Math.min(newLineCount - 1, value));
+  const { ops } = computeOps(oldLines, newLines, maxDistance, maxWork);
+
+  const segments = [];
+  let newCursor = 0;
+  for (let index = 0; index < ops.length; ) {
+    if (ops[index].type === 'equal') {
+      newCursor += 1;
+      index += 1;
+      continue;
+    }
+    const opStart = index;
+    const newStart = newCursor;
+    const removedLines = [];
+    const addedLines = [];
+    while (index < ops.length && ops[index].type !== 'equal') {
+      const op = ops[index];
+      if (op.type === 'delete') {
+        removedLines.push(op.text);
+      } else {
+        addedLines.push({ line: newCursor, text: op.text });
+        newCursor += 1;
+      }
+      index += 1;
+    }
+    segments.push({ opStart, opEnd: index, newStart, removedLines, addedLines });
+  }
+
+  if (segments.length === 0) {
+    const oldText = normalizeNewlines(before);
+    const newText = normalizeNewlines(after);
+    const oldNewline = oldText.endsWith('\n') && oldText.length > 0;
+    const newNewline = newText.endsWith('\n') && newText.length > 0;
+    if (oldText !== newText && oldNewline !== newNewline) {
+      const newlineKind = newNewline ? 'added' : 'removed';
+      const anchorLine = clampLine(Math.max(0, newLines.length - 1));
+      return {
+        hunks: [
+          {
+            id: 0,
+            anchorLine,
+            segments: [
+              {
+                kind: 'newline',
+                newlineKind,
+                anchorLine,
+                addedLines: [],
+                removedLines: [],
+              },
+            ],
+          },
+        ],
+        truncated: false,
+        omittedLines: 0,
+        newLineCount,
+        firstChangedLine: anchorLine,
+      };
+    }
+    return { hunks: [], truncated: false, omittedLines: 0, newLineCount, firstChangedLine: null };
+  }
+
+  const groups = [];
+  for (const segment of segments) {
+    const last = groups[groups.length - 1];
+    if (last && segment.opStart - last.end <= contextLines * 2) {
+      last.end = segment.opEnd;
+    } else {
+      groups.push({ start: segment.opStart, end: segment.opEnd });
+    }
+  }
+
+  const hunks = [];
+  let used = 0;
+  let truncated = false;
+  let omittedLines = 0;
+  let stop = false;
+  for (const group of groups) {
+    if (stop) break;
+    const groupSegments = segments.filter(
+      (segment) => segment.opStart >= group.start && segment.opEnd <= group.end
+    );
+    const hunk = { id: hunks.length, anchorLine: null, segments: [] };
+    for (const segment of groupSegments) {
+      const hasRemoved = segment.removedLines.length > 0;
+      const hasAdded = segment.addedLines.length > 0;
+      if (!hasRemoved && !hasAdded) continue;
+      const anchorLine = hasAdded ? clampLine(segment.addedLines[0].line) : clampLine(segment.newStart);
+      if (hasRemoved) {
+        if (used >= maxLines) {
+          truncated = true;
+          omittedLines += 1 + segment.addedLines.length;
+          stop = true;
+          break;
+        }
+        used += 1;
+      } else if (used >= maxLines) {
+        truncated = true;
+        omittedLines += segment.addedLines.length;
+        stop = true;
+        break;
+      }
+
+      const includedAdded = [];
+      for (const added of segment.addedLines) {
+        if (used >= maxLines) {
+          truncated = true;
+          omittedLines += 1;
+          continue;
+        }
+        used += 1;
+        includedAdded.push(added);
+      }
+      const kind = hasRemoved ? (hasAdded ? 'replace' : 'delete') : 'add';
+      if (hunk.anchorLine === null) hunk.anchorLine = anchorLine;
+      hunk.segments.push({ kind, anchorLine, addedLines: includedAdded, removedLines: segment.removedLines });
+    }
+    if (hunk.segments.length > 0) {
+      if (hunk.anchorLine === null) hunk.anchorLine = hunk.segments[0].anchorLine;
+      hunk.id = hunks.length;
+      hunks.push(hunk);
+    }
+  }
+
+  return {
+    hunks,
+    truncated,
+    omittedLines,
+    newLineCount,
+    firstChangedLine: hunks.length > 0 ? hunks[0].anchorLine : null,
+  };
+}
+
 module.exports = {
   MAX_DIFF_DISTANCE,
   MAX_DIFF_WORK,
@@ -285,4 +440,5 @@ module.exports = {
   normalizeNewlines,
   splitFileLines,
   diffReview,
+  diffHighlights,
 };

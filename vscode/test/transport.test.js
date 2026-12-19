@@ -82,30 +82,33 @@ test('child-owned scratch receiver talks over the real local pipe using same Pi 
       after: 'from pi\nsecond line\n',
     });
 
-    const review = await out.next(4000);
-    assert.equal(review.event, 'review', stderr);
-    assert.equal(review.panelType, 'gentleLive.review');
-    assert.match(review.panelTitle, /^Gentle Live Review:/);
-    assert.deepEqual(review.rows.map((row) => ({ kind: row.kind, text: row.text })), [
-      { kind: 'added', text: 'from pi' },
-      { kind: 'added', text: 'second line' },
-    ]);
-    assert.equal(review.hunkCount, 1);
-    assert.equal(review.activeHunk, 0);
-    assert.equal(review.truncated, false);
-    assert.equal(review.filePath, canonicalFile);
-    assert.equal(review.showPreserveFocus, true);
-    assert.equal(review.openWithPreviewFalse, true);
-    assert.equal(review.revealPreserveFocus, true);
-    assert.equal(review.enableCommandUris, false);
-    assert.equal(review.applyEdits, 0);
-    assert.equal(review.saves, 0);
+    const highlight = await out.next(4000);
+    assert.equal(highlight.event, 'highlight', stderr);
+    assert.equal(highlight.filePath, canonicalFile);
+    assert.deepEqual(highlight.addedLines, [0, 1]);
+    assert.equal(highlight.isWholeLine, true);
+    assert.equal(highlight.showPreserveFocus, true);
+    assert.equal(highlight.openWithPreviewFalse, true);
+    assert.equal(highlight.webviewPanelCalls, 0);
+    assert.equal(highlight.applyEdits, 0);
+    assert.equal(highlight.saves, 0);
+    assert.ok(
+      highlight.decorations.some(
+        (decoration) =>
+          decoration.backgroundColor === 'diffEditor.insertedLineBackground' && decoration.isWholeLine === true
+      )
+    );
+    assert.ok(
+      highlight.decorations.some((decoration) => decoration.borderColor === 'diffEditor.removedTextBackground')
+    );
 
     child.stdin.write(`${JSON.stringify({ action: 'stop' })}\n`);
     const stopped = await out.next(4000);
     assert.equal(stopped.event, 'stopped');
     assert.equal(stopped.removed, true);
-    assert.equal(stopped.panelsDisposed, true);
+    assert.equal(stopped.decorationsCleared, true);
+    assert.equal(stopped.decorationTypesDisposed, true);
+    assert.equal(stopped.webviewPanelCalls, 0);
     assert.equal(fs.existsSync(childScratch), false);
 
     const exit = await exited;

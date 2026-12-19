@@ -1,8 +1,8 @@
 {
   "name": "gentle-live-vscode",
   "displayName": "Gentle Live Edits",
-  "description": "Read-only red/green inline review of Pi/Gentle Shell file changes in VS Code.",
-  "version": "0.3.0",
+  "description": "Inline red/green highlights and removed-line hover for Pi/Gentle Shell file changes inside the editable VS Code file.",
+  "version": "0.4.0",
   "publisher": "Mateo-EV",
   "license": "Apache-2.0",
   "repository": {
@@ -20,6 +20,7 @@
     "pi-package",
     "vscode-extension",
     "inline-diff",
+    "inline-highlights",
     "code-review"
   ],
   "engines": {
@@ -60,18 +61,48 @@
         "title": "Next Change",
         "category": "Gentle Live",
         "icon": "$(arrow-down)"
+      },
+      {
+        "command": "gentleLive.clear",
+        "title": "Clear Highlights",
+        "category": "Gentle Live",
+        "icon": "$(clear-all)"
       }
     ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "gentleLive.previous",
+          "when": "gentleLive.hasChanges",
+          "group": "gentleLive@1"
+        },
+        {
+          "command": "gentleLive.next",
+          "when": "gentleLive.hasChanges",
+          "group": "gentleLive@2"
+        },
+        {
+          "command": "gentleLive.clear",
+          "when": "gentleLive.hasChanges",
+          "group": "gentleLive@3"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "gentleLive.previous",
         "key": "[ h",
-        "when": "activeWebviewPanelId == 'gentleLive.review'"
+        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
       },
       {
         "command": "gentleLive.next",
         "key": "] h",
-        "when": "activeWebviewPanelId == 'gentleLive.review'"
+        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
+      },
+      {
+        "command": "gentleLive.clear",
+        "key": "space l c",
+        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
       }
     ]
   },

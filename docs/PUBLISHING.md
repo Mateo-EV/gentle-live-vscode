@@ -22,24 +22,26 @@ From a clean checkout with no VSIX tracked:
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.3.0.vsix
-unzip -l ../gentle-live-vscode-0.3.0.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
+unzip -l ../gentle-live-vscode-0.4.0.vsix
 ```
 
 Confirm the VSIX contains only the runtime extension (`extension.js`,
-`receiver.js`, `diff.js`, `inline-review.js`), `package.json`, `README.md`,
-and `LICENSE`. It must not contain `test/`, `odd/`, root sender files, or local
-configuration.
+`receiver.js`, `diff.js`), `package.json`, `README.md`, and `LICENSE`. It must
+not contain `inline-review.js`, `test/`, `odd/`, root sender files, docs, local
+configuration, or secrets.
 
 Metadata checklist:
 
-- [ ] `vscode/package.json`: `publisher` is `Mateo-EV`, version is `0.3.0` for
-      the first publish, `repository.directory` is `vscode`, and homepage/bugs
+- [ ] `vscode/package.json`: `publisher` is `Mateo-EV`, version is `0.4.0` for
+      this release, `repository.directory` is `vscode`, and homepage/bugs
       point to `Mateo-EV/gentle-live-vscode`.
 - [ ] `vscode/README.md` is self-contained, matches the current controls and
       behavior, and does not claim the extension is already listed.
 - [ ] `vscode/LICENSE` is Apache-2.0; root `LICENSE` is MIT for the Pi sender.
-- [ ] No dependencies were added and commands/keybindings were not changed.
+- [ ] No dependencies were added; commands/keybindings match
+      `vscode/package.json` (including Previous/Next, Clear Highlights, editor
+      title buttons, and the Neovim-normal-mode scoped chords).
 - [ ] Do not commit the generated `*.vsix` (it is ignored by `.gitignore`).
 
 ## 3. Login and publish
@@ -55,7 +57,7 @@ npx --yes @vscode/vsce@4.1.1 publish --no-dependencies
 
 Versioning:
 
-- Keep `0.3.0` for the first release.
+- Keep `0.4.0` for this release.
 - Before every later publish, bump `version` in `vscode/package.json` using
   semantic versioning. The Marketplace rejects a duplicate version.
 - Update `vscode/README.md` if behavior or controls changed, and keep any
@@ -68,11 +70,11 @@ fallback:
 
 ```bash
 cd vscode
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.3.0.vsix
-gh release create v0.3.0 ../gentle-live-vscode-0.3.0.vsix \
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
+gh release create v0.4.0 ../gentle-live-vscode-0.4.0.vsix \
   --repo Mateo-EV/gentle-live-vscode \
-  --title "Gentle Live Edits 0.3.0" \
-  --notes "Initial public release."
+  --title "Gentle Live Edits 0.4.0" \
+  --notes "Same-file editable inline highlights with safe removed-line hover and clear/navigation controls."
 ```
 
 Do not add the VSIX to Git history.
@@ -101,7 +103,7 @@ Owner commands (run only after the repository exists):
 
 # Description and discovery/technical topics
 gh repo edit Mateo-EV/gentle-live-vscode \
-  --description "Pi/Gentle Shell sender + VS Code extension for read-only red/green inline review of live file changes" \
+  --description "Pi/Gentle Shell sender + VS Code extension for in-editor inline highlights of live file changes" \
   --add-topic gentle-hub-project \
   --add-topic gentle-live \
   --add-topic gentle-shell \

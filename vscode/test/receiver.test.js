@@ -7,6 +7,8 @@ const test = require('node:test');
 
 const { createReceiver, resolveEndpoint, validateEndpoint } = require('../receiver');
 const {
+  MockMarkdownString,
+  MockThemeColor,
   createMockHost,
   createScratchWorkspace,
   makeMockDocument,
@@ -61,30 +63,107 @@ function makeFrame(ctx, filePath, before, after, overrides = {}) {
   };
 }
 
-async function sendFixture(ctx, file, before, after) {
-  fs.writeFileSync(file, after, 'utf8');
-  const existing = ctx.mock.workspaceState.textDocuments.find((doc) => sameDocumentPath(ctx, doc, file));
-  if (existing) existing.setTextForTest(after);
-  const accepted = ctx.receiver.getStatus().accepted;
-  await sendChange(ctx.endpoint, makeFrame(ctx, file, before, after));
-  await waitFor(() => ctx.receiver.getStatus().accepted === accepted + 1);
-}
-
 function sameDocumentPath(ctx, doc, file) {
   const left = doc.uri.fsPath.replace(/\\/g, '/').toLowerCase();
   const right = canonical(file).replace(/\\/g, '/').toLowerCase();
   return left === right;
 }
 
-function reviewRows(review) {
-  return review.rows.map((row) => ({ kind: row.kind, text: row.text, hunk: row.hunk }));
+function editorFor(ctx, file) {
+  const editor = ctx.mock.editors.find((candidate) => sameDocumentPath(ctx, candidate.document, file));
+  assert.ok(editor, `expected an editor for ${file}`);
+  return editor;
 }
 
-function lastReview(ctx, panel = ctx.mock.webviewPanels.at(-1)) {
-  return ctx.mock.postedReviews(panel).at(-1);
+function documentFor(ctx, file) {
+  return ctx.mock.workspaceState.textDocuments.find((doc) => sameDocumentPath(ctx, doc, file));
 }
 
-test('review panel uses bounded safe readonly red/green rendering without underline decorations or writes', async () => {
+async function sendFixture(ctx, file, before, after) {
+  fs.writeFileSync(file, after, 'utf8');
+  const existing = documentFor(ctx, file);
+  if (existing) existing.setTextForTest(after);
+  const accepted = ctx.receiver.getStatus().accepted;
+  await sendChange(ctx.endpoint, makeFrame(ctx, file, before, after));
+  await waitFor(() => ctx.receiver.getStatus().accepted === accepted + 1);
+}
+
+function makeLines(count, overrides = {}) {
+  const lines = [];
+  for (let index = 0; index < count; index += 1) {
+    lines.push(Object.prototype.hasOwnProperty.call(overrides, index) ? overrides[index] : `l${index}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+function activeTypes(ctx, predicate) {
+  const matches = ctx.mock.decorationTypes.filter((type) => predicate(type.options));
+  const active = matches.filter((type) => !type.disposed);
+  return active.length > 0 ? active : matches;
+}
+
+function addedType(ctx) {
+  return activeTypes(
+    ctx,
+    (options) => options && options.backgroundColor && options.backgroundColor.id === 'diffEditor.insertedLineBackground'
+  ).at(-1);
+}
+
+function redAnchorType(ctx) {
+  return activeTypes(
+    ctx,
+    (options) => options && options.backgroundColor && options.backgroundColor.id === 'diffEditor.removedLineBackground'
+  ).at(-1);
+}
+
+function redAccentType(ctx) {
+  return activeTypes(
+    ctx,
+    (options) =>
+      options &&
+      options.borderColor &&
+      options.borderColor.id === 'diffEditor.removedTextBackground' &&
+      !options.backgroundColor
+  ).at(-1);
+}
+
+function optionsFor(editor, type) {
+  if (!type) return [];
+  const options = editor.decorations.get(type);
+  return Array.isArray(options) ? options : [];
+}
+
+function rangeLines(options) {
+  return options.map((option) => option.range.start.line);
+}
+
+function allDecorationsCleared(editor) {
+  return [...editor.decorations.values()].every((options) => Array.isArray(options) && options.length === 0);
+}
+
+function hoverOf(option) {
+  assert.ok(option && option.hoverMessage, 'expected a hover message');
+  assert.ok(option.hoverMessage instanceof MockMarkdownString, 'hover should be a MarkdownString');
+  return option.hoverMessage;
+}
+
+function assertSafeHover(hover) {
+  assert.equal(hover.isTrusted, false);
+  assert.equal(hover.supportHtml, false);
+}
+
+function assertHasEditableEditorShow(ctx, file, after) {
+  assert.equal(ctx.mock.workspaceState.showCalls.length >= 1, true);
+  const show = ctx.mock.workspaceState.showCalls.at(-1);
+  assert.equal(show.options.preserveFocus, true);
+  assert.equal(show.options.preview, false);
+  assert.equal(sameDocumentPath(ctx, show.document, file), true);
+  assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+  assert.equal(fs.readFileSync(file, 'utf8'), after);
+  assert.equal(documentFor(ctx, file).saveCalls, 0);
+}
+
+test('valid edit opens the actual editable file with stable theme decorations and no webview', async () => {
   const ctx = await setup({ tag: 'style' });
   try {
     await ctx.receiver.activate();
@@ -95,139 +174,196 @@ test('review panel uses bounded safe readonly red/green rendering without underl
     await sendChange(ctx.endpoint, makeFrame(ctx, file, '', after));
     await waitFor(() => ctx.receiver.getStatus().accepted === 1);
 
-    assert.equal(ctx.mock.decorationTypes.length, 0, 'no underline decoration types are created');
-    assert.equal(ctx.mock.webviewPanels.length, 1);
-    const panel = ctx.mock.webviewPanels[0];
-    assert.equal(panel.viewType, 'gentleLive.review');
-    assert.match(panel.title, /^Gentle Live Review:/);
-    assert.match(panel.title, /review\.txt$/);
-    assert.equal(panel.showOptions.preserveFocus, true);
-    assert.equal(panel.options.enableScripts, true);
-    assert.equal(panel.options.enableCommandUris, false);
-    assert.deepEqual(panel.options.localResourceRoots, []);
-    assert.equal(panel.options.retainContextWhenHidden, false);
-    assert.equal(panel.revealCalls.length, 1);
-    assert.equal(panel.revealCalls[0].preserveFocus, true);
-    assert.equal(panel.asWebviewUriCalls.length, 0);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0, 'no WebviewPanel is created');
+    assertHasEditableEditorShow(ctx, file, after);
+    const document = documentFor(ctx, file);
+    const editor = editorFor(ctx, file);
+    assert.equal(editor.document, document);
 
-    const html = panel.webview.html;
-    assert.match(html, /Content-Security-Policy/);
-    assert.match(html, /default-src 'none'/);
-    assert.match(html, /style-src 'nonce-[A-Za-z0-9]+'/);
-    assert.match(html, /script-src 'nonce-[A-Za-z0-9]+'/);
-    assert.ok(!/unsafe-inline|unsafe-eval/.test(html));
-    assert.ok(!/https?:\/\//.test(html));
-    assert.ok(!/command:|file:\/\//.test(html));
-    assert.match(html, /--vscode-diffEditor-removedLineBackground/);
-    assert.match(html, /--vscode-diffEditor-insertedLineBackground/);
-    assert.match(html, /--vscode-diffEditor-removedTextForeground/);
-    assert.match(html, /--vscode-diffEditor-insertedTextForeground/);
-    assert.match(html, /textContent/);
-    assert.ok(!/innerHTML|eval\(|new Function/.test(html));
-    assert.ok(!/accept|discard|revert|rollback/i.test(html));
-    assert.ok(!html.includes('alpha') && !html.includes('beta'), 'content is not embedded in HTML');
-    assert.ok(!html.includes(canonical(file)) && !html.includes('review.txt'), 'path is not embedded in HTML');
+    const added = addedType(ctx);
+    const anchor = redAnchorType(ctx);
+    const accent = redAccentType(ctx);
+    assert.ok(added, 'added-line decoration type exists');
+    assert.ok(anchor, 'red deletion anchor decoration type exists');
+    assert.ok(accent, 'red modified accent decoration type exists');
 
-    const review = lastReview(ctx, panel);
-    assert.deepEqual(review.filePath, canonical(file));
-    assert.equal(review.hunkCount, 1);
-    assert.equal(review.activeHunk, 0);
-    assert.equal(review.truncated, false);
-    assert.deepEqual(reviewRows(review), [
-      { kind: 'added', text: 'alpha', hunk: 0 },
-      { kind: 'added', text: 'beta', hunk: 0 },
-    ]);
-    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(fs.readFileSync(file, 'utf8'), after);
+    assert.ok(added.options.backgroundColor instanceof MockThemeColor);
+    assert.equal(added.options.backgroundColor.id, 'diffEditor.insertedLineBackground');
+    assert.equal(added.options.isWholeLine, true);
+    assert.equal(anchor.options.backgroundColor.id, 'diffEditor.removedLineBackground');
+    assert.equal(anchor.options.borderColor.id, 'diffEditor.removedTextBackground');
+    assert.equal(accent.options.borderColor.id, 'diffEditor.removedTextBackground');
 
-    const postedBefore = ctx.mock.postedReviews(panel).length;
-    ctx.mock.fireWebviewReady(panel);
-    assert.equal(ctx.mock.postedReviews(panel).length, postedBefore + 1, 'ready reposts current review');
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), reviewRows(review));
+    const addedOptions = optionsFor(editor, added);
+    assert.deepEqual(rangeLines(addedOptions), [0, 1]);
+    assert.equal(addedOptions[0].range.start.character, 0);
+    assert.equal(addedOptions[0].range.end.character, 'alpha'.length);
+    assert.equal(addedOptions[1].range.end.character, 'beta'.length);
+    assert.equal(optionsFor(editor, anchor).length, 0);
+    assert.equal(optionsFor(editor, accent).length, 0);
+
+    ctx.mock.fireActiveEditor(editor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('positive create and edit through Pi framing open, reveal, accumulate review rows, and never edit/save', async () => {
-  const ctx = await setup({ tag: 'positive' });
+test('replacement shows green added lines plus red accent and safe hover with exact removed lines', async () => {
+  const ctx = await setup({ tag: 'replace' });
   try {
     await ctx.receiver.activate();
-    assert.equal(ctx.receiver.getStatus().state, 'listening');
+    const file = path.join(ctx.scratch.workspace, 'replace.txt');
+    const before = 'keep0\nold1\nold2\nkeep3\n';
+    const after = 'keep0\nnew1\nkeep3\n';
 
-    const file = path.join(ctx.scratch.workspace, 'created.txt');
-    const afterCreate = 'hello\nworld\n';
-    fs.writeFileSync(file, afterCreate, 'utf8');
+    await sendFixture(ctx, file, before, after);
+    assertHasEditableEditorShow(ctx, file, after);
+    const editor = editorFor(ctx, file);
 
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, '', afterCreate));
-    await waitFor(() => ctx.receiver.getStatus().accepted === 1);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [1]);
+    assert.equal(optionsFor(editor, redAnchorType(ctx)).length, 0);
+    const accentOptions = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accentOptions.length, 1);
+    assert.equal(accentOptions[0].range.start.line, 1);
 
-    assert.equal(ctx.mock.workspaceState.openCalls.length, 1);
-    assert.equal(ctx.mock.workspaceState.showCalls.length, 1);
-    assert.equal(ctx.mock.workspaceState.showCalls[0].options.preserveFocus, true);
-    assert.equal(ctx.mock.workspaceState.showCalls[0].options.preview, false);
+    const hover = hoverOf(accentOptions[0]);
+    assertSafeHover(hover);
+    assert.deepEqual(hover.appendTextCalls, ['old1', 'old2']);
+    assert.ok(!hover.appendMarkdownCalls.join('').includes('old1'));
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(ctx.mock.decorationTypes.length, 0);
-
-    const document = ctx.mock.workspaceState.textDocuments[0];
-    assert.equal(document.saveCalls, 0);
-    assert.equal(fs.readFileSync(file, 'utf8'), afterCreate);
-
-    assert.equal(ctx.mock.webviewPanels.length, 1);
-    const panel = ctx.mock.webviewPanels[0];
-    const createdReview = lastReview(ctx, panel);
-    assert.deepEqual(reviewRows(createdReview), [
-      { kind: 'added', text: 'hello', hunk: 0 },
-      { kind: 'added', text: 'world', hunk: 0 },
-    ]);
-
-    const editor = ctx.mock.editors[0];
-    assert.equal(editor.selectionAssignments.length, 0);
-    assert.ok(editor.revealCalls.length >= 1);
-
-    const afterEdit = 'hello\nVS Code\nworld\n';
-    fs.writeFileSync(file, afterEdit, 'utf8');
-    document.setTextForTest(afterEdit);
-
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, afterCreate, afterEdit));
-    await waitFor(() => ctx.receiver.getStatus().accepted === 2);
-
-    assert.equal(ctx.mock.workspaceState.showCalls.length, 2);
-    assert.equal(ctx.mock.workspaceState.showCalls[1].options.preserveFocus, true);
-    assert.equal(ctx.mock.workspaceState.showCalls[1].options.preview, false);
-    assert.equal(document.saveCalls, 0);
-    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(ctx.mock.webviewPanels.length, 1, 'one review panel is reused per file');
-    assert.equal(panel.revealCalls.length, 2);
-    assert.equal(panel.revealCalls[1].preserveFocus, true);
-
-    const editedReview = lastReview(ctx, panel);
-    assert.deepEqual(reviewRows(editedReview), [
-      { kind: 'added', text: 'hello', hunk: 0 },
-      { kind: 'added', text: 'VS Code', hunk: 0 },
-      { kind: 'added', text: 'world', hunk: 0 },
-    ]);
-    assert.equal(editor.selectionAssignments.length, 0);
-    assert.ok(editor.revealCalls.length >= 1);
-
-    await ctx.host.commands.invoke('gentleLive.status');
-    const statusMessage = ctx.mock.messages.at(-1);
-    assert.equal(statusMessage.level, 'info');
-    assert.match(statusMessage.message, /listening/i);
-    assert.ok(!statusMessage.message.includes(ctx.scratch.workspace));
-    assert.ok(!statusMessage.message.includes('created.txt'));
-
-    const reviewCount = ctx.mock.postedReviews(panel).length;
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assert.equal(panel.disposed, false, 'review panel persists for the session');
-    assert.equal(ctx.mock.postedReviews(panel).length, reviewCount, 'no timer redraws review state');
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), reviewRows(editedReview));
+    assert.equal(documentFor(ctx, file).saveCalls, 0);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('accumulates per-file baseline to latest rows including red removed rows above green added rows', async () => {
+test('pure deletion anchors at mid-file, start, EOF, and empty-file points with removed text in hover', async () => {
+  const ctx = await setup({ tag: 'delete-anchor' });
+  try {
+    await ctx.receiver.activate();
+    const cases = [
+      {
+        name: 'delete-mid.txt',
+        before: 'p\nDROP\nq\n',
+        after: 'p\nq\n',
+        anchorLine: 1,
+        removed: ['DROP'],
+      },
+      {
+        name: 'delete-start.txt',
+        before: 'DROP\na\n',
+        after: 'a\n',
+        anchorLine: 0,
+        removed: ['DROP'],
+      },
+      {
+        name: 'delete-eof.txt',
+        before: 'a\nDROP\n',
+        after: 'a\n',
+        anchorLine: 0,
+        removed: ['DROP'],
+      },
+      {
+        name: 'delete-empty.txt',
+        before: 'x\ny\n',
+        after: '',
+        anchorLine: 0,
+        removed: ['x', 'y'],
+      },
+    ];
+
+    for (const entry of cases) {
+      const file = path.join(ctx.scratch.workspace, entry.name);
+      await sendFixture(ctx, file, entry.before, entry.after);
+      const editor = editorFor(ctx, file);
+
+      assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [], entry.name);
+      assert.equal(optionsFor(editor, redAccentType(ctx)).length, 0, entry.name);
+      const anchorOptions = optionsFor(editor, redAnchorType(ctx));
+      assert.equal(anchorOptions.length, 1, entry.name);
+      assert.equal(anchorOptions[0].range.start.line, entry.anchorLine, entry.name);
+      const hover = hoverOf(anchorOptions[0]);
+      assertSafeHover(hover);
+      assert.deepEqual(hover.appendTextCalls, entry.removed, entry.name);
+      assert.equal(documentFor(ctx, file).saveCalls, 0, entry.name);
+      assert.equal(fs.readFileSync(file, 'utf8'), entry.after, entry.name);
+    }
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('blank line edits and newline-only edits remain visible and navigable', async () => {
+  const ctx = await setup({ tag: 'blanks-newline' });
+  try {
+    await ctx.receiver.activate();
+
+    const deleteBlank = path.join(ctx.scratch.workspace, 'delete-blank.txt');
+    await sendFixture(ctx, deleteBlank, 'a\n\nb\n', 'a\nb\n');
+    const deleteBlankEditor = editorFor(ctx, deleteBlank);
+    const blankAnchor = optionsFor(deleteBlankEditor, redAnchorType(ctx));
+    assert.equal(blankAnchor.length, 1);
+    assert.equal(blankAnchor[0].range.start.line, 1);
+    assert.deepEqual(hoverOf(blankAnchor[0]).appendTextCalls, ['']);
+    assert.deepEqual(rangeLines(optionsFor(deleteBlankEditor, addedType(ctx))), []);
+
+    const addBlank = path.join(ctx.scratch.workspace, 'add-blank.txt');
+    await sendFixture(ctx, addBlank, 'x\ny\n', 'x\n\ny\n');
+    const addBlankEditor = editorFor(ctx, addBlank);
+    const blankLines = optionsFor(addBlankEditor, addedType(ctx));
+    assert.deepEqual(rangeLines(blankLines), [1]);
+    assert.equal(blankLines[0].range.start.character, 0);
+    assert.equal(blankLines[0].range.end.character, 0);
+    assert.equal(optionsFor(addBlankEditor, redAnchorType(ctx)).length, 0);
+
+    const cases = [
+      ['newline-added.txt', 'alpha\nbeta', 'alpha\nbeta\n', 'added', 1],
+      ['newline-removed.txt', 'gamma\ndelta\n', 'gamma\ndelta', 'removed', 1],
+    ];
+    for (const [name, before, after, kind, anchorLine] of cases) {
+      const file = path.join(ctx.scratch.workspace, name);
+      await sendFixture(ctx, file, before, after);
+      const editor = editorFor(ctx, file);
+      ctx.mock.fireActiveEditor(editor);
+      assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true, name);
+      const anchorOptions = optionsFor(editor, redAnchorType(ctx));
+      assert.equal(anchorOptions.length, 1, name);
+      assert.equal(anchorOptions[0].range.start.line, anchorLine, name);
+      const hover = hoverOf(anchorOptions[0]);
+      assertSafeHover(hover);
+      assert.match(`${hover.appendTextCalls.join(' ')} ${hover.value}`, new RegExp(`final newline ${kind}`, 'i'));
+      assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [], name);
+
+      const assignmentsBefore = editor.selectionAssignments.length;
+      editor.revealCalls.length = 0;
+      await ctx.host.commands.invoke('gentleLive.next');
+      assert.equal(editor.selectionAssignments.length, assignmentsBefore + 1, name);
+      const selection = editor.selectionAssignments.at(-1);
+      assert.ok(selection instanceof ctx.host.Selection);
+      assert.equal(selection.start.line, anchorLine, name);
+      assert.equal(selection.end.line, anchorLine, name);
+      assert.equal(editor.revealCalls.length, 0, 'anchor line is already visible');
+    }
+
+    const normalized = path.join(ctx.scratch.workspace, 'normalized.txt');
+    await sendFixture(ctx, normalized, 'same\r\nlines\r\n', 'same\nlines\n');
+    const normalizedEditor = editorFor(ctx, normalized);
+    ctx.mock.fireActiveEditor(normalizedEditor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.deepEqual(rangeLines(optionsFor(normalizedEditor, addedType(ctx))), []);
+    assert.equal(optionsFor(normalizedEditor, redAnchorType(ctx)).length, 0);
+    assert.equal(optionsFor(normalizedEditor, redAccentType(ctx)).length, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('accumulates first baseline to latest after and recomputes shifted decoration ranges', async () => {
   const ctx = await setup({ tag: 'accumulate' });
   try {
     await ctx.receiver.activate();
@@ -237,60 +373,32 @@ test('accumulates per-file baseline to latest rows including red removed rows ab
     const after2 = ['new0', 'new1', 'a0', 'a1', 'a2', 'changed3', 'a3', 'a4', 'a5', 'a6', 'a7', 'first'].join('\n') + '\n';
 
     await sendFixture(ctx, file, initial, after1);
-    const panel = ctx.mock.webviewPanels[0];
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), [
-      { kind: 'context', text: 'a6', hunk: 0 },
-      { kind: 'context', text: 'a7', hunk: 0 },
-      { kind: 'removed', text: 'old', hunk: 0 },
-      { kind: 'added', text: 'first', hunk: 0 },
-      { kind: 'context', text: 'a9', hunk: 0 },
-    ]);
+    const editor = editorFor(ctx, file);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [8]);
+    const firstAccent = optionsFor(editor, redAccentType(ctx));
+    assert.equal(firstAccent.length, 1);
+    assert.equal(firstAccent[0].range.start.line, 8);
+    assert.deepEqual(hoverOf(firstAccent[0]).appendTextCalls, ['old']);
 
     await sendFixture(ctx, file, after1, after2);
-    assert.equal(ctx.mock.webviewPanels.length, 1, 'same file reuses its panel');
-    const review = lastReview(ctx, panel);
-    assert.equal(review.hunkCount, 2);
-    assert.equal(review.activeHunk, 0);
-    assert.deepEqual(reviewRows(review), [
-      { kind: 'added', text: 'new0', hunk: 0 },
-      { kind: 'added', text: 'new1', hunk: 0 },
-      { kind: 'context', text: 'a0', hunk: 0 },
-      { kind: 'context', text: 'a1', hunk: 0 },
-      { kind: 'context', text: 'a2', hunk: 0 },
-      { kind: 'added', text: 'changed3', hunk: 0 },
-      { kind: 'context', text: 'a3', hunk: 0 },
-      { kind: 'context', text: 'a4', hunk: 0 },
-      { kind: 'context', text: 'a6', hunk: 1 },
-      { kind: 'context', text: 'a7', hunk: 1 },
-      { kind: 'removed', text: 'old', hunk: 1 },
-      { kind: 'removed', text: 'a9', hunk: 1 },
-      { kind: 'added', text: 'first', hunk: 1 },
-    ]);
-    const editor = ctx.mock.editors.at(-1);
-    assert.equal(editor.selectionAssignments.length, 0);
-    assert.ok(editor.revealCalls.length >= 1);
-    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(ctx.mock.workspaceState.textDocuments.at(-1).saveCalls, 0);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
+    assert.equal(editorFor(ctx, file), editor, 'same document editor is retained');
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [0, 1, 5, 11]);
 
-    const reviewCount = ctx.mock.postedReviews(panel).length;
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    assert.equal(panel.disposed, false);
-    assert.equal(ctx.mock.postedReviews(panel).length, reviewCount, 'session accumulation does not expire on a timer');
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), reviewRows(review));
+    const accentOptions = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accentOptions.length, 1);
+    assert.equal(accentOptions[0].range.start.line, 11);
+    assert.deepEqual(hoverOf(accentOptions[0]).appendTextCalls, ['old', 'a9']);
+    assert.equal(optionsFor(editor, redAnchorType(ctx)).length, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(documentFor(ctx, file).saveCalls, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), after2);
   } finally {
     await ctx.cleanup();
   }
 });
 
-function makeLines(count, overrides = {}) {
-  const lines = [];
-  for (let index = 0; index < count; index += 1) {
-    lines.push(Object.prototype.hasOwnProperty.call(overrides, index) ? overrides[index] : `l${index}`);
-  }
-  return lines.join('\n') + '\n';
-}
-
-test('previous and next navigation is scoped to the review view, wraps, and ignores invalid messages', async () => {
+test('previous and next move the real editor selection, reveal only outside the viewport, and wrap around', async () => {
   const ctx = await setup({ tag: 'navigation' });
   try {
     await ctx.receiver.activate();
@@ -299,192 +407,110 @@ test('previous and next navigation is scoped to the review view, wraps, and igno
     const after = makeLines(21, { 2: 'c2', 10: 'c10', 18: 'c18' });
     await sendFixture(ctx, file, initial, after);
 
-    assert.equal(ctx.mock.webviewPanels.length, 1);
-    const panel = ctx.mock.webviewPanels[0];
-    const review = lastReview(ctx, panel);
-    assert.equal(review.hunkCount, 3);
-    assert.equal(review.activeHunk, 0);
-    const html = panel.webview.html;
-    assert.match(html, /id="review-prev"[^>]*>Previous</);
-    assert.match(html, /id="review-next"[^>]*>Next</);
-    assert.match(html, /type: 'navigate', direction: 'previous'/);
-    assert.match(html, /type: 'navigate', direction: 'next'/);
+    const editor = editorFor(ctx, file);
+    ctx.mock.fireActiveEditor(editor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [2, 10, 18]);
 
-    const navigate = (direction) => ctx.mock.fireWebviewMessage(panel, { type: 'navigate', direction });
+    editor.revealCalls.length = 0;
+    editor.visibleRanges = [new ctx.host.Range(0, 0, 5, 0)];
+
     const expectations = [
-      ['next', 1],
-      ['next', 2],
-      ['next', 0],
-      ['previous', 2],
-      ['previous', 1],
-      ['previous', 0],
+      ['next', 10, true],
+      ['next', 18, true],
+      ['next', 2, false],
+      ['previous', 18, true],
+      ['previous', 10, true],
+      ['previous', 2, false],
     ];
-    for (const [direction, expected] of expectations) {
-      navigate(direction);
-      const updated = lastReview(ctx, panel);
-      assert.equal(updated.activeHunk, expected, direction);
-      assert.equal(updated.hunkCount, 3);
+    let reveals = 0;
+    for (const [command, expectedLine, shouldReveal] of expectations) {
+      await ctx.host.commands.invoke(`gentleLive.${command}`);
+      const selection = editor.selectionAssignments.at(-1);
+      assert.ok(selection instanceof ctx.host.Selection, command);
+      assert.equal(selection.start.line, expectedLine, command);
+      assert.equal(selection.end.line, expectedLine, command);
+      if (shouldReveal) {
+        reveals += 1;
+        assert.equal(editor.revealCalls.length, reveals, command);
+        const reveal = editor.revealCalls.at(-1);
+        assert.equal(reveal.type, ctx.host.TextEditorRevealType.InCenter, command);
+        assert.equal(reveal.range.start.line, expectedLine, command);
+      } else {
+        assert.equal(editor.revealCalls.length, reveals, command);
+      }
     }
-
-    panel.setActiveForTest(true);
-    await ctx.host.commands.invoke('gentleLive.next');
-    assert.equal(lastReview(ctx, panel).activeHunk, 1);
-    await ctx.host.commands.invoke('gentleLive.previous');
-    assert.equal(lastReview(ctx, panel).activeHunk, 0);
-    await ctx.host.commands.invoke('gentleLive.previous');
-    assert.equal(lastReview(ctx, panel).activeHunk, 2, 'command wraps around too');
-
-    const editor = ctx.mock.editors.at(-1);
-    const document = ctx.mock.workspaceState.textDocuments.at(-1);
-    const revealCalls = editor.revealCalls.length;
-    const selectionAssignments = editor.selectionAssignments.length;
-    const openCalls = ctx.mock.workspaceState.openCalls.length;
-    const showCalls = ctx.mock.workspaceState.showCalls.length;
-    const applyCalls = ctx.mock.workspaceState.applyEditCalls.length;
-    const postedCount = ctx.mock.postedReviews(panel).length;
-
-    const invalidMessages = [
-      null,
-      'navigate',
-      {},
-      { type: 'navigate' },
-      { type: 'navigate', direction: 'next', extra: true },
-      { type: 'navigate', direction: 'sideways' },
-      { type: 'command', command: 'workbench.action.files.save' },
-      { type: 'open', path: canonical(file) },
-      [{ type: 'navigate', direction: 'next' }],
-    ];
-    for (const message of invalidMessages) ctx.mock.fireWebviewMessage(panel, message);
-    assert.equal(ctx.mock.postedReviews(panel).length, postedCount, 'invalid webview messages are ignored');
-    assert.equal(lastReview(ctx, panel).activeHunk, 2);
-    assert.equal(editor.revealCalls.length, revealCalls);
-    assert.equal(editor.selectionAssignments.length, selectionAssignments);
-    assert.equal(ctx.mock.workspaceState.openCalls.length, openCalls);
-    assert.equal(ctx.mock.workspaceState.showCalls.length, showCalls);
-    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, applyCalls);
-    assert.equal(document.saveCalls, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(documentFor(ctx, file).saveCalls, 0);
     assert.equal(fs.readFileSync(file, 'utf8'), after);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('preserves exact rows for pure delete, pure add, replacements, and blank lines without false marks', async () => {
-  const ctx = await setup({ tag: 'rows' });
+test('navigation covers accumulated hunks with deletion anchors and clear resets all highlights and session', async () => {
+  const ctx = await setup({ tag: 'nav-delete-clear' });
   try {
     await ctx.receiver.activate();
-    const cases = [
-      {
-        name: 'replace.txt',
-        before: 'keep0\nkeep1\nold1\nold2\nkeep2\nkeep3\n',
-        after: 'keep0\nkeep1\nnew1\nkeep2\nkeep3\n',
-        expected: [
-          { kind: 'context', text: 'keep0', hunk: 0 },
-          { kind: 'context', text: 'keep1', hunk: 0 },
-          { kind: 'removed', text: 'old1', hunk: 0 },
-          { kind: 'removed', text: 'old2', hunk: 0 },
-          { kind: 'added', text: 'new1', hunk: 0 },
-          { kind: 'context', text: 'keep2', hunk: 0 },
-          { kind: 'context', text: 'keep3', hunk: 0 },
-        ],
-      },
-      {
-        name: 'delete-blank.txt',
-        before: 'a\n\nb\n',
-        after: 'a\nb\n',
-        expected: [
-          { kind: 'context', text: 'a', hunk: 0 },
-          { kind: 'removed', text: '', hunk: 0 },
-          { kind: 'context', text: 'b', hunk: 0 },
-        ],
-      },
-      {
-        name: 'add-blank.txt',
-        before: 'x\ny\n',
-        after: 'x\n\ny\n',
-        expected: [
-          { kind: 'context', text: 'x', hunk: 0 },
-          { kind: 'added', text: '', hunk: 0 },
-          { kind: 'context', text: 'y', hunk: 0 },
-        ],
-      },
-      {
-        name: 'delete-only.txt',
-        before: 'p\nDROP\nq\n',
-        after: 'p\nq\n',
-        expected: [
-          { kind: 'context', text: 'p', hunk: 0 },
-          { kind: 'removed', text: 'DROP', hunk: 0 },
-          { kind: 'context', text: 'q', hunk: 0 },
-        ],
-      },
-      {
-        name: 'add-only.txt',
-        before: 'p\nq\n',
-        after: 'p\nADD\nq\n',
-        expected: [
-          { kind: 'context', text: 'p', hunk: 0 },
-          { kind: 'added', text: 'ADD', hunk: 0 },
-          { kind: 'context', text: 'q', hunk: 0 },
-        ],
-      },
-    ];
+    const file = path.join(ctx.scratch.workspace, 'nav-delete.txt');
+    const before = 'a\nDROP\nb\nc\nd\ne\nf\ng\nh\nold\ni\n';
+    const after = 'a\nb\nc\nd\ne\nf\ng\nh\nnew\ni\n';
+    await sendFixture(ctx, file, before, after);
 
-    for (const entry of cases) {
-      const file = path.join(ctx.scratch.workspace, entry.name);
-      await sendFixture(ctx, file, entry.before, entry.after);
-      const panel = ctx.mock.webviewPanels.at(-1);
-      const review = lastReview(ctx, panel);
-      assert.deepEqual(reviewRows(review), entry.expected, entry.name);
-      assert.equal(review.hunkCount, 1, entry.name);
-    }
-    assert.equal(ctx.mock.decorationTypes.length, 0);
+    const editor = editorFor(ctx, file);
+    ctx.mock.fireActiveEditor(editor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [8]);
+    const anchorOptions = optionsFor(editor, redAnchorType(ctx));
+    assert.equal(anchorOptions.length, 1);
+    assert.equal(anchorOptions[0].range.start.line, 1);
+    assert.deepEqual(hoverOf(anchorOptions[0]).appendTextCalls, ['DROP']);
+    const accentOptions = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accentOptions.length, 1);
+    assert.equal(accentOptions[0].range.start.line, 8);
+    assert.deepEqual(hoverOf(accentOptions[0]).appendTextCalls, ['old']);
+
+    editor.visibleRanges = [new ctx.host.Range(0, 0, 4, 0)];
+    editor.revealCalls.length = 0;
+
+    await ctx.host.commands.invoke('gentleLive.next');
+    assert.equal(editor.selectionAssignments.at(-1).start.line, 8);
+    assert.equal(editor.revealCalls.at(-1).type, ctx.host.TextEditorRevealType.InCenter);
+
+    await ctx.host.commands.invoke('gentleLive.next');
+    assert.equal(editor.selectionAssignments.at(-1).start.line, 1, 'wraps to deletion anchor');
+    assert.equal(editor.revealCalls.length, 1, 'wrapped anchor is visible');
+
+    await ctx.host.commands.invoke('gentleLive.previous');
+    assert.equal(editor.selectionAssignments.at(-1).start.line, 8);
+
+    await ctx.host.commands.invoke('gentleLive.clear');
+    assert.equal(allDecorationsCleared(editor), true);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(ctx.receiver.getStatus().state, 'listening');
+
+    const selections = editor.selectionAssignments.length;
+    const reveals = editor.revealCalls.length;
+    await ctx.host.commands.invoke('gentleLive.next');
+    await ctx.host.commands.invoke('gentleLive.previous');
+    assert.equal(editor.selectionAssignments.length, selections);
+    assert.equal(editor.revealCalls.length, reveals);
+
+    const freshAfter = after.replace('new\n', 'changed\n');
+    await sendFixture(ctx, file, after, freshAfter);
+    const freshAccent = optionsFor(editor, redAccentType(ctx));
+    assert.equal(freshAccent.length, 1);
+    assert.deepEqual(hoverOf(freshAccent[0]).appendTextCalls, ['new']);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [8]);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(documentFor(ctx, file).saveCalls, 0);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('newline-only add and remove show a clear EOF review row and navigable hunk', async () => {
-  const ctx = await setup({ tag: 'eof-newline' });
-  try {
-    await ctx.receiver.activate();
-    const cases = [
-      ['eof-added.txt', 'alpha\nbeta', 'alpha\nbeta\n', 'added'],
-      ['eof-removed.txt', 'gamma\ndelta\n', 'gamma\ndelta', 'removed'],
-      ['eof-crlf.txt', 'one\r\ntwo', 'one\ntwo\n', 'added'],
-    ];
-    for (const [name, before, after, kind] of cases) {
-      const file = path.join(ctx.scratch.workspace, name);
-      await sendFixture(ctx, file, before, after);
-      const panel = ctx.mock.webviewPanels.at(-1);
-      const review = lastReview(ctx, panel);
-      assert.equal(review.hunkCount, 1, name);
-      assert.equal(review.activeHunk, 0, name);
-      assert.equal(review.truncated, false, name);
-      assert.equal(review.rows.length, 1, name);
-      assert.equal(review.rows[0].kind, kind, name);
-      assert.equal(review.rows[0].hunk, 0, name);
-      assert.match(review.rows[0].text, new RegExp(`EOF.*newline.*${kind}`, 'i'), name);
-      if (name === 'eof-added.txt') {
-        panel.setActiveForTest(true);
-        await ctx.host.commands.invoke('gentleLive.next');
-        assert.equal(lastReview(ctx, panel).hunkCount, 1);
-        assert.equal(lastReview(ctx, panel).activeHunk, 0);
-      }
-    }
-    const normalizedFile = path.join(ctx.scratch.workspace, 'normalized.txt');
-    await sendFixture(ctx, normalizedFile, 'same\r\nlines\r\n', 'same\nlines\n');
-    const normalizedReview = lastReview(ctx, ctx.mock.webviewPanels.at(-1));
-    assert.equal(normalizedReview.hunkCount, 0);
-    assert.deepEqual(normalizedReview.rows, []);
-  } finally {
-    await ctx.cleanup();
-  }
-});
-
-test('isolates changes per file, updates hasChanges for the active file, and never actuates dirty buffers', async () => {
-  const ctx = await setup({ tag: 'isolation' });
+test('context follows the active tracked editor and visible-editor changes refresh every editor for the document', async () => {
+  const ctx = await setup({ tag: 'visible-context' });
   try {
     await ctx.receiver.activate();
     const fileA = path.join(ctx.scratch.workspace, 'a.txt');
@@ -495,98 +521,48 @@ test('isolates changes per file, updates hasChanges for the active file, and nev
     const b1 = 'b0\nb1\nB2\nb3\n';
 
     await sendFixture(ctx, fileA, a0, a1);
-    const panelA = ctx.mock.webviewPanels[0];
-    const panelAReview = lastReview(ctx, panelA);
-    assert.deepEqual(reviewRows(panelAReview), [
-      { kind: 'context', text: 'a0', hunk: 0 },
-      { kind: 'removed', text: 'a1', hunk: 0 },
-      { kind: 'added', text: 'A1', hunk: 0 },
-      { kind: 'context', text: 'a2', hunk: 0 },
-    ]);
-    const docA = ctx.mock.workspaceState.textDocuments.find((doc) => sameDocumentPath(ctx, doc, fileA));
-    const editorA = ctx.mock.editors[0];
+    const editorA = editorFor(ctx, fileA);
+    const docA = documentFor(ctx, fileA);
+    const editorA2 = ctx.mock.createEditor(docA, { visible: false });
+    assert.equal(editorA2.decorations.size, 0);
 
     await sendFixture(ctx, fileB, b0, b1);
-    const panelB = ctx.mock.webviewPanels[1];
-    const panelBReview = lastReview(ctx, panelB);
-    assert.deepEqual(reviewRows(panelBReview), [
-      { kind: 'context', text: 'b0', hunk: 0 },
-      { kind: 'context', text: 'b1', hunk: 0 },
-      { kind: 'removed', text: 'b2', hunk: 0 },
-      { kind: 'added', text: 'B2', hunk: 0 },
-      { kind: 'context', text: 'b3', hunk: 0 },
-    ]);
-    assert.equal(ctx.mock.webviewPanels.length, 2);
-    assert.deepEqual(reviewRows(lastReview(ctx, panelA)), reviewRows(panelAReview), 'file A review is isolated');
-    const docB = ctx.mock.workspaceState.textDocuments.find((doc) => sameDocumentPath(ctx, doc, fileB));
-    const editorB = ctx.mock.editors[1];
+    const editorB = editorFor(ctx, fileB);
+
+    ctx.mock.fireVisibleEditors([editorA, editorA2, editorB]);
+    assert.deepEqual(rangeLines(optionsFor(editorA2, addedType(ctx))), [1]);
+    assert.equal(optionsFor(editorA2, redAccentType(ctx))[0].range.start.line, 1);
+    assert.deepEqual(hoverOf(optionsFor(editorA2, redAccentType(ctx))[0]).appendTextCalls, ['a1']);
 
     ctx.mock.fireActiveEditor(editorA);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
     ctx.mock.fireActiveEditor(editorB);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
 
-    let cleanSelection = new ctx.host.Selection(0, 0, 0, 0);
-    const cleanSelectionAssignments = [];
-    const cleanEditor = {
-      document: makeMockDocument(path.join(ctx.scratch.workspace, 'clean.txt'), 'clean\n'),
-      revealCalls: [],
-      revealRange(range) {
-        this.revealCalls.push(range);
-      },
-    };
-    Object.defineProperty(cleanEditor, 'selection', {
-      enumerable: true,
-      get() {
-        return cleanSelection;
-      },
-      set(value) {
-        cleanSelection = value;
-        cleanSelectionAssignments.push(value);
-      },
-    });
+    const cleanEditor = ctx.mock.createEditor(makeMockDocument(path.join(ctx.scratch.workspace, 'clean.txt'), 'clean\n'));
+    ctx.mock.fireVisibleEditors([editorA, editorA2, editorB, cleanEditor]);
     ctx.mock.fireActiveEditor(cleanEditor);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
-
-    ctx.mock.fireActiveEditor(editorA);
+    ctx.mock.fireActiveEditor(editorA2);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
-    panelA.setActiveForTest(true);
-    docA.setTextForTest('unsaved user edit\n');
-    docA.isDirty = true;
-    ctx.mock.fireDocumentChange(docA);
-    assert.equal(panelA.disposed, true, 'dirty document suppresses and disposes its review');
-    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
 
-    const panelCount = ctx.mock.webviewPanels.length;
-    const openCalls = ctx.mock.workspaceState.openCalls.length;
-    const showCalls = ctx.mock.workspaceState.showCalls.length;
-    const applyCalls = ctx.mock.workspaceState.applyEditCalls.length;
-    await ctx.host.commands.invoke('gentleLive.next');
-    await ctx.host.commands.invoke('gentleLive.previous');
-    assert.equal(ctx.mock.webviewPanels.length, panelCount);
-    assert.equal(editorA.selectionAssignments.length, 0);
-    assert.equal(editorB.selectionAssignments.length, 0);
-    assert.equal(docA.getText(), 'unsaved user edit\n');
-    assert.equal(docA.isDirty, true);
-    assert.equal(docA.saveCalls, 0);
-
-    fs.writeFileSync(fileA, 'agent new disk\n', 'utf8');
-    await sendChange(ctx.endpoint, makeFrame(ctx, fileA, a1, 'agent new disk\n'));
-    await waitFor(() => ctx.receiver.getStatus().ignored >= 1);
-    assert.equal(ctx.mock.webviewPanels.length, panelCount);
-    assert.equal(ctx.mock.workspaceState.openCalls.length, openCalls);
-    assert.equal(ctx.mock.workspaceState.showCalls.length, showCalls);
-    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, applyCalls);
-    assert.equal(docA.getText(), 'unsaved user edit\n');
-    assert.equal(docA.isDirty, true);
-    assert.equal(docA.saveCalls, 0);
-    assert.equal(docB.isDirty, false);
+    const a2 = 'top\na0\nA1\na2\n';
+    await sendFixture(ctx, fileA, a1, a2);
+    for (const editor of [editorA, editorA2]) {
+      assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [0, 2]);
+      const accents = optionsFor(editor, redAccentType(ctx));
+      assert.equal(accents.length, 1);
+      assert.equal(accents[0].range.start.line, 2);
+      assert.deepEqual(hoverOf(accents[0]).appendTextCalls, ['a1']);
+    }
+    assert.deepEqual(rangeLines(optionsFor(editorB, addedType(ctx))), [2], 'file B remains isolated');
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('clears stale review on unrelated clean changes and recovers with only the new event baseline', async () => {
+test('manual edits and unrelated changes clear that file highlights and session without stale marks or writes', async () => {
   const ctx = await setup({ tag: 'invalidate' });
   try {
     await ctx.receiver.activate();
@@ -595,96 +571,155 @@ test('clears stale review on unrelated clean changes and recovers with only the 
     const after1 = 'one\nTWO\nthree\nfour\n';
     await sendFixture(ctx, file, initial, after1);
 
-    const panel = ctx.mock.webviewPanels[0];
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), [
-      { kind: 'context', text: 'one', hunk: 0 },
-      { kind: 'removed', text: 'two', hunk: 0 },
-      { kind: 'added', text: 'TWO', hunk: 0 },
-      { kind: 'context', text: 'three', hunk: 0 },
-      { kind: 'context', text: 'four', hunk: 0 },
-    ]);
-    const document = ctx.mock.workspaceState.textDocuments.at(-1);
-    const editor = ctx.mock.editors.at(-1);
+    const editor = editorFor(ctx, file);
+    const document = documentFor(ctx, file);
+    ctx.mock.fireActiveEditor(editor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [1]);
+    assert.equal(optionsFor(editor, redAccentType(ctx))[0].range.start.line, 1);
 
     document.setTextForTest('one\nTWO\nthree\nEXTERNAL\n');
     ctx.mock.fireDocumentChange(document);
-    assert.equal(panel.disposed, true, 'stale review panel is disposed');
-
-    ctx.mock.fireActiveEditor(editor);
+    assert.equal(allDecorationsCleared(editor), true, 'stale decorations are cleared');
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
-    const selectionAssignments = editor.selectionAssignments.length;
-    const revealCalls = editor.revealCalls.length;
-    const panelCount = ctx.mock.webviewPanels.length;
+
+    const selections = editor.selectionAssignments.length;
+    const reveals = editor.revealCalls.length;
     await ctx.host.commands.invoke('gentleLive.next');
     await ctx.host.commands.invoke('gentleLive.previous');
-    assert.equal(editor.selectionAssignments.length, selectionAssignments);
-    assert.equal(editor.revealCalls.length, revealCalls);
-    assert.equal(ctx.mock.webviewPanels.length, panelCount);
+    assert.equal(editor.selectionAssignments.length, selections);
+    assert.equal(editor.revealCalls.length, reveals);
 
     const after2 = 'one\nTWO\nthree\nFIVE\n';
-    fs.writeFileSync(file, after2, 'utf8');
-    document.setTextForTest(after2);
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, 'one\nTWO\nthree\nEXTERNAL\n', after2));
-    await waitFor(() => ctx.receiver.getStatus().accepted === 2);
-
-    assert.equal(ctx.mock.webviewPanels.length, panelCount + 1, 'new baseline opens a fresh review');
-    const recovered = lastReview(ctx, ctx.mock.webviewPanels.at(-1));
-    assert.deepEqual(reviewRows(recovered), [
-      { kind: 'context', text: 'TWO', hunk: 0 },
-      { kind: 'context', text: 'three', hunk: 0 },
-      { kind: 'removed', text: 'EXTERNAL', hunk: 0 },
-      { kind: 'added', text: 'FIVE', hunk: 0 },
-    ]);
+    await sendFixture(ctx, file, 'one\nTWO\nthree\nEXTERNAL\n', after2);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [3]);
+    const accents = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accents.length, 1);
+    assert.equal(accents[0].range.start.line, 3);
+    assert.deepEqual(hoverOf(accents[0]).appendTextCalls, ['EXTERNAL']);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+
+    document.setTextForTest(`${after2}unsaved\n`);
+    document.isDirty = true;
+    ctx.mock.fireDocumentChange(document);
+    assert.equal(allDecorationsCleared(editor), true, 'dirty manual edit clears marks');
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(document.saveCalls, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(fs.readFileSync(file, 'utf8'), after2);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('waits boundedly for a clean open document to refresh before accumulating a fast next event', async () => {
-  const ctx = await setup({ tag: 'refresh' });
+test('isolates tracked changes per file and rejects events for dirty buffers without touching them', async () => {
+  const ctx = await setup({ tag: 'isolation' });
   try {
     await ctx.receiver.activate();
-    const file = path.join(ctx.scratch.workspace, 'refresh.txt');
-    const initial = 'one\ntwo\nthree\n';
-    const after1 = 'one\nTWO\nthree\n';
-    const after2 = 'one\nTWO\nthree\nFOUR\n';
-    await sendFixture(ctx, file, initial, after1);
-    const panel = ctx.mock.webviewPanels[0];
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), [
-      { kind: 'context', text: 'one', hunk: 0 },
-      { kind: 'removed', text: 'two', hunk: 0 },
-      { kind: 'added', text: 'TWO', hunk: 0 },
-      { kind: 'context', text: 'three', hunk: 0 },
-    ]);
+    const fileA = path.join(ctx.scratch.workspace, 'file-a.txt');
+    const fileB = path.join(ctx.scratch.workspace, 'file-b.txt');
+    const a0 = 'a0\na1\na2\n';
+    const a1 = 'a0\nA1\na2\n';
+    const b0 = 'b0\nb1\nb2\nb3\n';
+    const b1 = 'b0\nb1\nB2\nb3\n';
 
-    const document = ctx.mock.workspaceState.textDocuments.at(-1);
-    fs.writeFileSync(file, after2, 'utf8');
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, after1, after2));
-    setTimeout(() => {
-      document.setTextForTest(after2);
-      ctx.mock.fireDocumentChange(document);
-    }, 20);
+    await sendFixture(ctx, fileA, a0, a1);
+    const editorA = editorFor(ctx, fileA);
+    const docA = documentFor(ctx, fileA);
+    await sendFixture(ctx, fileB, b0, b1);
+    const editorB = editorFor(ctx, fileB);
+    const docB = documentFor(ctx, fileB);
 
-    await waitFor(() => ctx.receiver.getStatus().accepted === 2);
-    assert.equal(ctx.mock.webviewPanels.length, 1, 'accumulated update reuses review panel');
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), [
-      { kind: 'context', text: 'one', hunk: 0 },
-      { kind: 'removed', text: 'two', hunk: 0 },
-      { kind: 'added', text: 'TWO', hunk: 0 },
-      { kind: 'context', text: 'three', hunk: 0 },
-      { kind: 'added', text: 'FOUR', hunk: 0 },
-    ]);
-    assert.equal(document.getText(), after2);
-    assert.equal(document.isDirty, false);
+    assert.deepEqual(rangeLines(optionsFor(editorA, addedType(ctx))), [1]);
+    assert.deepEqual(rangeLines(optionsFor(editorB, addedType(ctx))), [2]);
+    assert.deepEqual(hoverOf(optionsFor(editorA, redAccentType(ctx))[0]).appendTextCalls, ['a1']);
+    assert.deepEqual(hoverOf(optionsFor(editorB, redAccentType(ctx))[0]).appendTextCalls, ['b2']);
+
+    ctx.mock.fireActiveEditor(editorA);
+    docA.setTextForTest('unsaved user edit\n');
+    docA.isDirty = true;
+    ctx.mock.fireDocumentChange(docA);
+    assert.equal(allDecorationsCleared(editorA), true);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.deepEqual(rangeLines(optionsFor(editorB, addedType(ctx))), [2], 'unrelated file keeps its marks');
+
+    const openCalls = ctx.mock.workspaceState.openCalls.length;
+    const showCalls = ctx.mock.workspaceState.showCalls.length;
+    fs.writeFileSync(fileA, 'agent disk version\n', 'utf8');
+    await sendChange(ctx.endpoint, makeFrame(ctx, fileA, a1, 'agent disk version\n'));
+    await waitFor(() => ctx.receiver.getStatus().ignored >= 1);
+    assert.equal(ctx.mock.workspaceState.openCalls.length, openCalls);
+    assert.equal(ctx.mock.workspaceState.showCalls.length, showCalls);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(document.saveCalls, 0);
+    assert.equal(docA.getText(), 'unsaved user edit\n');
+    assert.equal(docA.isDirty, true);
+    assert.equal(docA.saveCalls, 0);
+    assert.equal(allDecorationsCleared(editorA), true);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
+    assert.equal(docB.isDirty, false);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('stop clears session changes, context, and event subscriptions; restart starts a fresh session', async () => {
+test('hover text stays literal and injection-safe for HTML, backticks, and command URIs', async () => {
+  const ctx = await setup({ tag: 'injection' });
+  try {
+    await ctx.receiver.activate();
+    const file = path.join(ctx.scratch.workspace, "a&b'c#d.txt");
+    const payload =
+      '</script><script>window.PWNED=1</script><img src=x onerror=alert(1)><a href="command:workbench.action.files.save">`x`</a>&"\'';
+    await sendFixture(ctx, file, `${payload}\n`, 'safe\n');
+
+    const editor = editorFor(ctx, file);
+    const accents = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accents.length, 1);
+    const hover = hoverOf(accents[0]);
+    assertSafeHover(hover);
+    assert.deepEqual(hover.appendTextCalls, [payload]);
+    const markdown = hover.appendMarkdownCalls.join('');
+    assert.ok(!markdown.includes('PWNED'));
+    assert.ok(!markdown.includes('<script'));
+    assert.ok(!markdown.includes('<img'));
+    assert.ok(!markdown.includes('command:'));
+    assert.ok(!markdown.includes('`x`'));
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
+    assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('removed-line hover is bounded in lines and characters with a truncation note', async () => {
+  const ctx = await setup({ tag: 'hover-bounds' });
+  try {
+    await ctx.receiver.activate();
+    const file = path.join(ctx.scratch.workspace, 'long-removed.txt');
+    const longLine = 'L'.repeat(1200);
+    const removed = [longLine, ...Array.from({ length: 24 }, (_, index) => `removed-${index + 2}`)];
+    const before = `${removed.join('\n')}\n`;
+    const after = 'keep\n';
+    await sendFixture(ctx, file, before, after);
+
+    const editor = editorFor(ctx, file);
+    const accents = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accents.length, 1);
+    const hover = hoverOf(accents[0]);
+    assertSafeHover(hover);
+    assert.ok(hover.appendTextCalls.length <= 20);
+    assert.ok(hover.appendTextCalls[0].length <= 300);
+    assert.ok(hover.appendTextCalls.includes('removed-2'));
+    assert.ok(!hover.appendTextCalls.includes('removed-25'));
+    const markdown = hover.appendMarkdownCalls.join('');
+    assert.match(markdown, /truncated/i);
+    assert.match(markdown, /more removed/i);
+    assert.ok(hover.appendMarkdownCalls.length > 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('stop clears all decorations and context, releases listeners, and restart starts a fresh session', async () => {
   const ctx = await setup({ tag: 'lifecycle' });
   try {
     await ctx.receiver.activate();
@@ -693,82 +728,44 @@ test('stop clears session changes, context, and event subscriptions; restart sta
     const after1 = 'zero\nONE\ntwo\n';
     await sendFixture(ctx, file, initial, after1);
 
-    const panel = ctx.mock.webviewPanels[0];
-    assert.deepEqual(reviewRows(lastReview(ctx, panel)), [
-      { kind: 'context', text: 'zero', hunk: 0 },
-      { kind: 'removed', text: 'one', hunk: 0 },
-      { kind: 'added', text: 'ONE', hunk: 0 },
-      { kind: 'context', text: 'two', hunk: 0 },
-    ]);
-    const editor = ctx.mock.editors.at(-1);
-    const document = ctx.mock.workspaceState.textDocuments.at(-1);
+    const editor = editorFor(ctx, file);
+    const document = documentFor(ctx, file);
     ctx.mock.fireActiveEditor(editor);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
-    const listeners = ctx.mock.listenerCounts();
-    assert.ok(listeners.active >= 1 && listeners.visible >= 1 && listeners.document >= 1);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [1]);
+    assert.ok(ctx.mock.listenerCounts().active >= 1);
+    assert.ok(ctx.mock.listenerCounts().visible >= 1);
+    assert.ok(ctx.mock.listenerCounts().document >= 1);
+    const firstTypes = ctx.mock.decorationTypes.slice();
 
     await ctx.receiver.stop();
-    assert.equal(panel.disposed, true, 'stop disposes review panel and memory');
+    assert.equal(allDecorationsCleared(editor), true);
+    assert.ok(firstTypes.length > 0 && firstTypes.every((type) => type.disposed));
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
     assert.deepEqual(ctx.mock.listenerCounts(), { active: 0, visible: 0, document: 0 });
 
-    const panelCountAfterStop = ctx.mock.webviewPanels.length;
-    const selectionAssignments = editor.selectionAssignments.length;
-    const revealCalls = editor.revealCalls.length;
+    const selections = editor.selectionAssignments.length;
+    const reveals = editor.revealCalls.length;
     await ctx.host.commands.invoke('gentleLive.next');
-    assert.equal(editor.selectionAssignments.length, selectionAssignments);
-    assert.equal(editor.revealCalls.length, revealCalls);
-    assert.equal(ctx.mock.webviewPanels.length, panelCountAfterStop);
+    await ctx.host.commands.invoke('gentleLive.previous');
+    assert.equal(editor.selectionAssignments.length, selections);
+    assert.equal(editor.revealCalls.length, reveals);
 
     await ctx.receiver.start();
     assert.equal(ctx.receiver.getStatus().state, 'listening');
-    const restarted = ctx.mock.listenerCounts();
-    assert.ok(restarted.active >= 1 && restarted.visible >= 1 && restarted.document >= 1);
-
+    assert.ok(ctx.mock.listenerCounts().active >= 1);
     const after2 = 'zero\nONE\ntwo\nTHREE\n';
-    fs.writeFileSync(file, after2, 'utf8');
-    document.setTextForTest(after2);
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, after1, after2));
-    await waitFor(() => ctx.receiver.getStatus().accepted === 2);
-    assert.equal(ctx.mock.webviewPanels.length, panelCountAfterStop + 1, 'restart starts a fresh baseline/panel');
-    assert.deepEqual(reviewRows(lastReview(ctx)), [
-      { kind: 'context', text: 'ONE', hunk: 0 },
-      { kind: 'context', text: 'two', hunk: 0 },
-      { kind: 'added', text: 'THREE', hunk: 0 },
-    ]);
+    await sendFixture(ctx, file, after1, after2);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [3]);
+    assert.equal(optionsFor(editor, redAccentType(ctx)).length, 0);
+    assert.ok(ctx.mock.decorationTypes.some((type) => !type.disposed));
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
   } finally {
     await ctx.cleanup();
   }
 });
 
-test('accepts canonical project and file paths with Windows case, separator, trailing separator, and extended aliases', async () => {
-  const ctx = await setup({ tag: 'alias' });
-  try {
-    await ctx.receiver.activate();
-    const file = path.join(ctx.scratch.workspace, 'aliases.txt');
-    const after = 'alias line\n';
-    fs.writeFileSync(file, after, 'utf8');
-
-    const rootCanonical = canonical(ctx.scratch.workspace);
-    const fileCanonical = canonical(file);
-    const isWindows = process.platform === 'win32';
-    let project = `${rootCanonical}${isWindows ? '\\' : '/'}`;
-    let target = fileCanonical;
-    if (isWindows) {
-      project = `\\\\?\\${rootCanonical.toLowerCase()}`;
-      target = fileCanonical.replace(/\\/g, '/').toLowerCase();
-    }
-
-    await sendChange(ctx.endpoint, makeFrame(ctx, file, '', after, { project, path: target }));
-    await waitFor(() => ctx.receiver.getStatus().accepted === 1);
-    assert.equal(ctx.mock.workspaceState.openCalls.length, 1);
-    assert.equal(ctx.mock.workspaceState.showCalls.length, 1);
-  } finally {
-    await ctx.cleanup();
-  }
-});
-
-test('bounds tracked documents and review rows, clears session state on dispose, and releases listener and commands', async () => {
+test('bounds decorated lines and tracked documents, then dispose clears decorations, types, commands, and socket', async () => {
   const ctx = await setup({
     receiverOptions: {
       maxHighlightLines: 3,
@@ -778,47 +775,48 @@ test('bounds tracked documents and review rows, clears session state on dispose,
   });
   try {
     await ctx.receiver.activate();
-
     const lines = Array.from({ length: 10 }, (_, index) => `line-${index}`).join('\n') + '\n';
     for (let index = 0; index < 3; index += 1) {
       const file = path.join(ctx.scratch.workspace, `bounded-${index}.txt`);
-      fs.writeFileSync(file, lines, 'utf8');
-      await sendChange(ctx.endpoint, makeFrame(ctx, file, '', lines));
-      await waitFor(() => ctx.receiver.getStatus().accepted === index + 1);
-      const panel = ctx.mock.webviewPanels[index];
-      const review = lastReview(ctx, panel);
-      assert.equal(review.rows.length, 3);
-      assert.equal(review.truncated, true);
-      assert.equal(review.hunkCount, 1);
-      assert.deepEqual(review.rows.map((row) => row.text), ['line-0', 'line-1', 'line-2']);
+      await sendFixture(ctx, file, '', lines);
+      const editor = editorFor(ctx, file);
+      const added = optionsFor(editor, addedType(ctx));
+      assert.equal(added.length, 3, `file ${index} decorations are bounded`);
+      assert.deepEqual(rangeLines(added), [0, 1, 2]);
     }
 
-    assert.equal(ctx.mock.webviewPanels.length, 3);
-    assert.equal(ctx.mock.webviewPanels[0].disposed, true, 'oldest review panel is evicted');
-    assert.equal(ctx.mock.webviewPanels[1].disposed, false);
-    assert.equal(ctx.mock.webviewPanels[2].disposed, false);
+    const editor0 = editorFor(ctx, path.join(ctx.scratch.workspace, 'bounded-0.txt'));
+    const editor1 = editorFor(ctx, path.join(ctx.scratch.workspace, 'bounded-1.txt'));
+    const editor2 = editorFor(ctx, path.join(ctx.scratch.workspace, 'bounded-2.txt'));
+    assert.equal(allDecorationsCleared(editor0), true, 'oldest tracked document decorations are evicted');
+    assert.equal(optionsFor(editor1, addedType(ctx)).length, 3);
+    assert.equal(optionsFor(editor2, addedType(ctx)).length, 3);
     assert.equal(ctx.mock.statusItems[0].disposed, false);
-    assert.ok(ctx.mock.listenerCounts().active >= 1);
 
-    const panelB = ctx.mock.webviewPanels[1];
-    const panelC = ctx.mock.webviewPanels[2];
-    const postedC = ctx.mock.postedReviews(panelC).length;
+    ctx.mock.fireActiveEditor(editor0);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    ctx.mock.fireActiveEditor(editor1);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+
+    const types = ctx.mock.decorationTypes.slice();
     await ctx.receiver.dispose();
-
-    assert.equal(panelB.disposed, true);
-    assert.equal(panelC.disposed, true);
+    assert.ok(types.length > 0 && types.every((type) => type.disposed));
+    for (const editor of [editor0, editor1, editor2]) {
+      assert.equal(allDecorationsCleared(editor), true);
+    }
     assert.equal(ctx.mock.statusItems[0].disposed, true);
-    assert.equal(ctx.mock.decorationTypes.length, 0);
-    assert.equal(ctx.host.commands.has('gentleLive.start'), false);
-    assert.equal(ctx.host.commands.has('gentleLive.stop'), false);
-    assert.equal(ctx.host.commands.has('gentleLive.status'), false);
-    assert.equal(ctx.host.commands.has('gentleLive.previous'), false);
-    assert.equal(ctx.host.commands.has('gentleLive.next'), false);
+    for (const command of [
+      'gentleLive.start',
+      'gentleLive.stop',
+      'gentleLive.status',
+      'gentleLive.previous',
+      'gentleLive.next',
+      'gentleLive.clear',
+    ]) {
+      assert.equal(ctx.host.commands.has(command), false, `${command} unregisters on dispose`);
+    }
     assert.deepEqual(ctx.mock.listenerCounts(), { active: 0, visible: 0, document: 0 });
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
-
-    await new Promise((resolve) => setTimeout(resolve, 90));
-    assert.equal(ctx.mock.postedReviews(panelC).length, postedC, 'no timer redraws or clears review state');
 
     const attempt = await connectAndSend(ctx.endpoint, 'noop', { timeoutMs: 300 });
     assert.ok(attempt.error || attempt.timeout);
@@ -827,7 +825,7 @@ test('bounds tracked documents and review rows, clears session state on dispose,
   }
 });
 
-test('rejects malformed, oversized, incomplete, and wrong-kind frames without opening or logging payload', async () => {
+test('rejects malformed, oversized, incomplete, and wrong-kind frames without opening, decorating, or logging payload', async () => {
   const ctx = await setup({ receiverOptions: { maxFrameBytes: 512 }, tag: 'malformed' });
   const logged = [];
   const original = { log: console.log, warn: console.warn, error: console.error };
@@ -854,6 +852,9 @@ test('rejects malformed, oversized, incomplete, and wrong-kind frames without op
     await waitFor(() => ctx.receiver.getStatus().ignored >= 8);
     assert.equal(ctx.mock.workspaceState.openCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.showCalls.length, 0);
+    assert.equal(ctx.mock.editors.length, 0);
+    assert.equal(ctx.mock.decorationTypes.length, 0);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
     assert.equal(fs.readFileSync(file, 'utf8'), after);
     assert.ok(logged.every((line) => !line.includes(marker)));
     assert.ok(logged.every((line) => !line.includes(ctx.scratch.workspace)));
@@ -918,6 +919,7 @@ test('rejects outside, sibling-prefix, traversal, non-exact project, directory, 
     assert.equal(ctx.mock.workspaceState.openCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.showCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(ctx.mock.editors.length, 0);
     assert.equal(fs.readFileSync(outsideFile, 'utf8'), outsideContent);
     if (junctionMade) {
       try {
@@ -953,6 +955,7 @@ test('rejects stale disk content and missing files without opening or mutating',
 
     assert.equal(ctx.mock.workspaceState.openCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.showCalls.length, 0);
+    assert.equal(ctx.mock.editors.length, 0);
     assert.equal(fs.readFileSync(file, 'utf8'), 'newer disk content\n');
     assert.equal(fs.existsSync(missing), false);
   } finally {
@@ -983,6 +986,7 @@ test('rejects dirty buffers and stale clean documents without opening, saving, o
     assert.equal(ctx.mock.workspaceState.openCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.showCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(ctx.mock.editors.length, 0);
     assert.equal(dirtyDoc.getText(), 'unsaved user buffer\n');
     assert.equal(dirtyDoc.isDirty, true);
     assert.equal(dirtyDoc.saveCalls, 0);
@@ -995,7 +999,7 @@ test('rejects dirty buffers and stale clean documents without opening, saving, o
   }
 });
 
-test('rejects private credential paths, binary files, and oversized files without opening', async () => {
+test('rejects private credential paths, binary files, and oversized files without opening or decorating', async () => {
   const ctx = await setup({ receiverOptions: { maxContentBytes: 32 }, tag: 'private' });
   try {
     await ctx.receiver.activate();
@@ -1049,7 +1053,9 @@ test('rejects private credential paths, binary files, and oversized files withou
     assert.equal(ctx.mock.workspaceState.openCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.showCalls.length, 0);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
-    assert.equal(ctx.mock.webviewPanels.length, 0, 'private paths are never placed in a review panel');
+    assert.equal(ctx.mock.editors.length, 0);
+    assert.equal(ctx.mock.decorationTypes.length, 0);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0, 'private paths are never opened or decorated');
     for (const relative of candidates) {
       const absolute = path.join(ctx.scratch.workspace, relative);
       assert.equal(fs.readFileSync(absolute, 'utf8'), 'sensitive\n');
@@ -1059,35 +1065,64 @@ test('rejects private credential paths, binary files, and oversized files withou
   }
 });
 
-test('review HTML escapes event content and paths via textContent, CSP, and no command or resource URIs', async () => {
-  const ctx = await setup({ tag: 'injection' });
+test('waits boundedly for a clean open document to refresh before accumulating a fast next event', async () => {
+  const ctx = await setup({ tag: 'refresh' });
   try {
     await ctx.receiver.activate();
-    const file = path.join(ctx.scratch.workspace, "a&b'c#d.txt");
-    const payload =
-      '</script><script>window.PWNED=1</script><img src=x onerror=alert(1)><a href="command:workbench.action.files.save">x</a>&"\'';
-    const after = `${payload}\n`;
-    await sendFixture(ctx, file, '', after);
+    const file = path.join(ctx.scratch.workspace, 'refresh.txt');
+    const initial = 'one\ntwo\nthree\n';
+    const after1 = 'one\nTWO\nthree\n';
+    const after2 = 'one\nTWO\nthree\nFOUR\n';
+    await sendFixture(ctx, file, initial, after1);
+    const editor = editorFor(ctx, file);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [1]);
 
-    const panel = ctx.mock.webviewPanels[0];
-    const html = panel.webview.html;
-    assert.ok(!html.includes('PWNED'), 'event content is not embedded in HTML');
-    assert.ok(!html.includes('onerror='), 'no inline event handler in HTML');
-    assert.ok(!html.includes('command:'), 'no command URI in HTML');
-    assert.ok(!html.includes(canonical(file)) && !html.includes("a&b'c#d.txt"), 'path is not embedded in HTML');
-    assert.ok(!/https?:\/\//.test(html));
-    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|eval\(|new Function/.test(html));
-    assert.match(html, /textContent/);
-    assert.match(html, /script-src 'nonce-[A-Za-z0-9]+'/);
-    assert.match(html, /style-src 'nonce-[A-Za-z0-9]+'/);
-    assert.equal(panel.options.enableCommandUris, false);
-    assert.deepEqual(panel.options.localResourceRoots, []);
-    assert.equal(panel.asWebviewUriCalls.length, 0);
+    const document = documentFor(ctx, file);
+    fs.writeFileSync(file, after2, 'utf8');
+    await sendChange(ctx.endpoint, makeFrame(ctx, file, after1, after2));
+    setTimeout(() => {
+      document.setTextForTest(after2);
+      ctx.mock.fireDocumentChange(document);
+    }, 20);
 
-    const review = lastReview(ctx, panel);
-    assert.equal(review.filePath, canonical(file));
-    assert.deepEqual(reviewRows(review), [{ kind: 'added', text: payload, hunk: 0 }]);
+    await waitFor(() => ctx.receiver.getStatus().accepted === 2);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
+    assert.deepEqual(rangeLines(optionsFor(editor, addedType(ctx))), [1, 3]);
+    const accents = optionsFor(editor, redAccentType(ctx));
+    assert.equal(accents.length, 1);
+    assert.deepEqual(hoverOf(accents[0]).appendTextCalls, ['two']);
+    assert.equal(document.getText(), after2);
+    assert.equal(document.isDirty, false);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
+    assert.equal(document.saveCalls, 0);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('accepts canonical project and file paths with Windows case, separator, trailing separator, and extended aliases', async () => {
+  const ctx = await setup({ tag: 'alias' });
+  try {
+    await ctx.receiver.activate();
+    const file = path.join(ctx.scratch.workspace, 'aliases.txt');
+    const after = 'alias line\n';
+    fs.writeFileSync(file, after, 'utf8');
+
+    const rootCanonical = canonical(ctx.scratch.workspace);
+    const fileCanonical = canonical(file);
+    const isWindows = process.platform === 'win32';
+    let project = `${rootCanonical}${isWindows ? '\\' : '/'}`;
+    let target = fileCanonical;
+    if (isWindows) {
+      project = `\\\\?\\${rootCanonical.toLowerCase()}`;
+      target = fileCanonical.replace(/\\/g, '/').toLowerCase();
+    }
+
+    await sendChange(ctx.endpoint, makeFrame(ctx, file, '', after, { project, path: target }));
+    await waitFor(() => ctx.receiver.getStatus().accepted === 1);
+    assert.equal(ctx.mock.workspaceState.openCalls.length, 1);
+    assert.equal(ctx.mock.workspaceState.showCalls.length, 1);
+    assert.deepEqual(rangeLines(optionsFor(editorFor(ctx, file), addedType(ctx))), [0]);
   } finally {
     await ctx.cleanup();
   }
@@ -1194,7 +1229,6 @@ test('busy address is not reclaimed, warns once, and explicit Stop/Start manage 
     hostOptions: {},
     tag: 'busy-receiver',
   });
-  // Use the same scratch workspace as the competitor? Own workspace is fine.
   try {
     await ctx.receiver.activate();
     assert.equal(ctx.receiver.getStatus().state, 'busy');
