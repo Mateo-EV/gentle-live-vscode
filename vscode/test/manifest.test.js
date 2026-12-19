@@ -29,6 +29,7 @@ test('package manifest is installable as a local VS Code extension with inline h
     manifest.contributes.commands.map((command) => command.command).sort(),
     [
       'gentleLive.clear',
+      'gentleLive.clearAll',
       'gentleLive.next',
       'gentleLive.previous',
       'gentleLive.start',
@@ -38,9 +39,12 @@ test('package manifest is installable as a local VS Code extension with inline h
   );
 
   const clearCommand = manifest.contributes.commands.find((command) => command.command === 'gentleLive.clear');
-  assert.equal(clearCommand.title, 'Clear Highlights');
+  assert.equal(clearCommand.title, 'Clear File Highlights');
   assert.equal(clearCommand.category, 'Gentle Live');
   assert.match(clearCommand.icon || '', /^\$\(/);
+  const clearAllCommand = manifest.contributes.commands.find((command) => command.command === 'gentleLive.clearAll');
+  assert.equal(clearAllCommand.title, 'Clear All Highlights');
+  assert.equal(clearAllCommand.category, 'Gentle Live');
 
   for (const command of ['gentleLive.previous', 'gentleLive.next']) {
     const entry = manifest.contributes.commands.find((candidate) => candidate.command === command);
@@ -65,17 +69,19 @@ test('package manifest is installable as a local VS Code extension with inline h
   const keybindings = manifest.contributes.keybindings;
   assert.ok(Array.isArray(keybindings), 'navigation and clear chords should be contributed');
   const expectedScope = 'editorTextFocus && neovim.mode == normal && gentleLive.hasChanges';
+  const expectedAnyScope = 'editorTextFocus && neovim.mode == normal && gentleLive.hasAnyChanges';
   const expectedBindings = [
-    ['gentleLive.previous', '[ h'],
-    ['gentleLive.next', '] h'],
-    ['gentleLive.clear', 'space l c'],
+    ['gentleLive.previous', '[ h', expectedScope],
+    ['gentleLive.next', '] h', expectedScope],
+    ['gentleLive.clear', 'space v', expectedScope],
+    ['gentleLive.clearAll', 'space shift+v', expectedAnyScope],
   ];
   assert.equal(keybindings.length, expectedBindings.length);
-  for (const [command, key] of expectedBindings) {
+  for (const [command, key, scope] of expectedBindings) {
     const binding = keybindings.find((entry) => entry.command === command);
     assert.ok(binding, `${command} should have a keybinding`);
     assert.equal(binding.key, key);
-    assert.equal(binding.when, expectedScope);
+    assert.equal(binding.when, scope);
     assert.doesNotMatch(binding.when, /webview/i);
   }
 

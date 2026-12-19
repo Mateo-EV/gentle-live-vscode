@@ -274,6 +274,7 @@ function createReceiver(host, options = {}) {
   const activeWaits = new Set();
   const pendingSyncTargets = new Map();
   let contextValue = null;
+  let anyContextValue = null;
 
   function getStatus() {
     return {
@@ -374,7 +375,11 @@ function createReceiver(host, options = {}) {
       register('gentleLive.previous', async () => navigate(-1));
       register('gentleLive.next', async () => navigate(1));
       register('gentleLive.clear', async () => {
-        clearHighlights();
+        clearFileHighlights();
+        return true;
+      });
+      register('gentleLive.clearAll', async () => {
+        clearAllHighlights();
         return true;
       });
     }
@@ -436,7 +441,7 @@ function createReceiver(host, options = {}) {
   }
 
   function entryMatchesDocument(entry, document) {
-    if (!entry || !isDocumentClean(document)) return false;
+    if (!entry || entry.stale || !isDocumentClean(document)) return false;
     const text = readDocumentText(document);
     return text !== null && text === entry.lastAfter;
   }
@@ -621,6 +626,14 @@ function createReceiver(host, options = {}) {
     if (hunkCount === 0 || entry.activeHunk < 0 || entry.activeHunk >= hunkCount) entry.activeHunk = 0;
   }
 
+  function markEntryStale(key) {
+    const entry = state.tracked.get(key);
+    if (!entry) return;
+    entry.stale = true;
+    refreshVisibleDecorations();
+    updateNavigationContext();
+  }
+
   function invalidateEntry(key) {
     if (!state.tracked.has(key)) return;
     state.tracked.delete(key);
@@ -628,12 +641,21 @@ function createReceiver(host, options = {}) {
     updateNavigationContext();
   }
 
-  function clearHighlights() {
+  function clearFileHighlights() {
+    const editor = host.window.activeTextEditor;
+    const key = editor && editor.document ? documentKey(editor.document) : null;
+    if (!key || !state.tracked.has(key)) return false;
+    state.tracked.delete(key);
+    if (decorationTypes) refreshVisibleDecorations();
+    updateNavigationContext();
+    return true;
+  }
+
+  function clearAllHighlights() {
     state.tracked.clear();
     if (decorationTypes) refreshVisibleDecorations();
     else clearAllDecorations();
     updateNavigationContext();
-    setHasChanges(false);
   }
 
   function touchTracked(key, entry) {
@@ -663,7 +685,7 @@ function createReceiver(host, options = {}) {
     if (text !== entry.lastAfter) {
       const pending = pendingSyncTargets.get(key);
       if (pending && pending.has(text)) return;
-      invalidateEntry(key);
+      markEntryStale(key);
       return;
     }
     refreshVisibleDecorations();
@@ -703,11 +725,33 @@ function createReceiver(host, options = {}) {
     }
   }
 
+  function setHasAnyChanges(value) {
+    const next = Boolean(value);
+    if (anyContextValue === next) return;
+    anyContextValue = next;
+    if (host.commands && typeof host.commands.executeCommand === 'function') {
+      try {
+        const result = host.commands.executeCommand('setContext', 'gentleLive.hasAnyChanges', next);
+        if (result && typeof result.catch === 'function') result.catch(() => {});
+      } catch {
+        // Context updates are best effort.
+      }
+    }
+  }
+
   function updateNavigationContext() {
     const active = getActiveSafeState();
     setHasChanges(
       Boolean(active && active.entry.highlights && active.entry.highlights.hunks.length > 0)
     );
+    let any = false;
+    for (const entry of state.tracked.values()) {
+      if (!entry.stale && entry.highlights && entry.highlights.hunks.length > 0) {
+        any = true;
+        break;
+      }
+    }
+    setHasAnyChanges(any);
   }
 
   function isRangeVisible(editor, range) {
@@ -735,7 +779,7 @@ function createReceiver(host, options = {}) {
     const line = Math.max(0, Math.min(lineCount - 1, hunk.anchorLine));
     const range = makeLineRange(line, afterLines);
     try {
-      editor.selection = new host.Selection(range.start, range.end);
+      editor.selection = new host.Selection(range.start, range.start);
     } catch {
       return false;
     }
@@ -1062,7 +1106,8 @@ function createReceiver(host, options = {}) {
             return;
           }
           if (!synced || !isDocumentClean(existing)) {
-            invalidateEntry(canonicalKey);
+            if (!isDocumentClean(existing)) invalidateEntry(canonicalKey);
+            else markEntryStale(canonicalKey);
             ignoreEvent();
             return;
           }
@@ -1131,6 +1176,7 @@ function createReceiver(host, options = {}) {
       entry.canonicalFile = canonicalFile;
       entry.lastAfter = normalizedAfter;
     }
+    entry.stale = false;
     ensureDecorationTypes();
     touchTracked(canonicalKey, entry);
     refreshEntryHighlights(entry);

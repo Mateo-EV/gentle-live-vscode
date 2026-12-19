@@ -64,9 +64,14 @@
       },
       {
         "command": "gentleLive.clear",
-        "title": "Clear Highlights",
+        "title": "Clear File Highlights",
         "category": "Gentle Live",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "gentleLive.clearAll",
+        "title": "Clear All Highlights",
+        "category": "Gentle Live"
       }
     ],
     "menus": {
@@ -101,8 +106,13 @@
       },
       {
         "command": "gentleLive.clear",
-        "key": "space l c",
+        "key": "space v",
         "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
+      },
+      {
+        "command": "gentleLive.clearAll",
+        "key": "space shift+v",
+        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasAnyChanges"
       }
     ]
   },

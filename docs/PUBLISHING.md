@@ -40,8 +40,7 @@ Metadata checklist:
       behavior, and does not claim the extension is already listed.
 - [ ] `vscode/LICENSE` is Apache-2.0; root `LICENSE` is MIT for the Pi sender.
 - [ ] No dependencies were added; commands/keybindings match
-      `vscode/package.json` (including Previous/Next, Clear Highlights, editor
-      title buttons, and the Neovim-normal-mode scoped chords).
+      `vscode/package.json` (Previous/Next, Clear File/All Highlights, title buttons, Neovim chords).
 - [ ] Do not commit the generated `*.vsix` (it is ignored by `.gitignore`).
 
 ## 3. Login and publish

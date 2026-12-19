@@ -346,6 +346,8 @@ test('blank line edits and newline-only edits remain visible and navigable', asy
       assert.ok(selection instanceof ctx.host.Selection);
       assert.equal(selection.start.line, anchorLine, name);
       assert.equal(selection.end.line, anchorLine, name);
+      assert.equal(selection.start.character, 0, name);
+      assert.equal(selection.end.character, 0, name);
       assert.equal(editor.revealCalls.length, 0, 'anchor line is already visible');
     }
 
@@ -379,6 +381,14 @@ test('accumulates first baseline to latest after and recomputes shifted decorati
     assert.equal(firstAccent.length, 1);
     assert.equal(firstAccent[0].range.start.line, 8);
     assert.deepEqual(hoverOf(firstAccent[0]).appendTextCalls, ['old']);
+    ctx.mock.fireActiveEditor(editor);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    fs.writeFileSync(file, after2, 'utf8');
+    const document = documentFor(ctx, file);
+    document.setTextForTest(after2);
+    ctx.mock.fireDocumentChange(document);
+    assert.equal(allDecorationsCleared(editor), true, 'disk refresh hides stale marks');
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
 
     await sendFixture(ctx, file, after1, after2);
     assert.equal(ctx.mock.webviewPanelCalls.length, 0);
@@ -389,6 +399,7 @@ test('accumulates first baseline to latest after and recomputes shifted decorati
     assert.equal(accentOptions.length, 1);
     assert.equal(accentOptions[0].range.start.line, 11);
     assert.deepEqual(hoverOf(accentOptions[0]).appendTextCalls, ['old', 'a9']);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
     assert.equal(optionsFor(editor, redAnchorType(ctx)).length, 0);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
     assert.equal(documentFor(ctx, file).saveCalls, 0);
@@ -430,6 +441,8 @@ test('previous and next move the real editor selection, reveal only outside the 
       assert.ok(selection instanceof ctx.host.Selection, command);
       assert.equal(selection.start.line, expectedLine, command);
       assert.equal(selection.end.line, expectedLine, command);
+      assert.equal(selection.start.character, 0, command);
+      assert.equal(selection.end.character, 0, command);
       if (shouldReveal) {
         reveals += 1;
         assert.equal(editor.revealCalls.length, reveals, command);
@@ -487,6 +500,7 @@ test('navigation covers accumulated hunks with deletion anchors and clear resets
     await ctx.host.commands.invoke('gentleLive.clear');
     assert.equal(allDecorationsCleared(editor), true);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), false);
     assert.equal(ctx.receiver.getStatus().state, 'listening');
 
     const selections = editor.selectionAssignments.length;
@@ -536,6 +550,7 @@ test('context follows the active tracked editor and visible-editor changes refre
 
     ctx.mock.fireActiveEditor(editorA);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), true);
     ctx.mock.fireActiveEditor(editorB);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
 
@@ -543,6 +558,7 @@ test('context follows the active tracked editor and visible-editor changes refre
     ctx.mock.fireVisibleEditors([editorA, editorA2, editorB, cleanEditor]);
     ctx.mock.fireActiveEditor(cleanEditor);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), true);
     ctx.mock.fireActiveEditor(editorA2);
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
 
@@ -556,6 +572,18 @@ test('context follows the active tracked editor and visible-editor changes refre
       assert.deepEqual(hoverOf(accents[0]).appendTextCalls, ['a1']);
     }
     assert.deepEqual(rangeLines(optionsFor(editorB, addedType(ctx))), [2], 'file B remains isolated');
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    await ctx.host.commands.invoke('gentleLive.clear');
+    assert.equal(allDecorationsCleared(editorA), true);
+    assert.equal(allDecorationsCleared(editorA2), true);
+    assert.equal(optionsFor(editorB, addedType(ctx)).length, 1);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), true);
+    ctx.mock.fireActiveEditor(editorB);
+    assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), true);
+    await ctx.host.commands.invoke('gentleLive.clearAll');
+    assert.equal(allDecorationsCleared(editorB), true);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), false);
     assert.equal(ctx.mock.workspaceState.applyEditCalls.length, 0);
   } finally {
     await ctx.cleanup();
@@ -742,6 +770,7 @@ test('stop clears all decorations and context, releases listeners, and restart s
     assert.equal(allDecorationsCleared(editor), true);
     assert.ok(firstTypes.length > 0 && firstTypes.every((type) => type.disposed));
     assert.equal(ctx.mock.getContext('gentleLive.hasChanges'), false);
+    assert.equal(ctx.mock.getContext('gentleLive.hasAnyChanges'), false);
     assert.deepEqual(ctx.mock.listenerCounts(), { active: 0, visible: 0, document: 0 });
 
     const selections = editor.selectionAssignments.length;
@@ -812,6 +841,7 @@ test('bounds decorated lines and tracked documents, then dispose clears decorati
       'gentleLive.previous',
       'gentleLive.next',
       'gentleLive.clear',
+      'gentleLive.clearAll',
     ]) {
       assert.equal(ctx.host.commands.has(command), false, `${command} unregisters on dispose`);
     }

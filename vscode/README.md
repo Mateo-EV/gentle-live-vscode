@@ -44,7 +44,7 @@ The extension has no runtime dependencies and makes no external network calls.
    editor (`preview: false`, `preserveFocus: true`) and highlights update in
    place. Hover the red anchor or modified-line accent to read removed lines.
 5. Navigate with the editor title buttons, palette commands, or editor chords
-   below. Clear highlights with `Space L C` or `Gentle Live: Clear Highlights`.
+   below. Clear the active file with `space v` or all files with `space shift+v` (`Space V`).
 
 ## Controls
 
@@ -53,17 +53,16 @@ The extension has no runtime dependencies and makes no external network calls.
 | `Gentle Live: Start` | Bind the local address and start listening. |
 | `Gentle Live: Stop` | Clear all highlights/session state and release the address. |
 | `Gentle Live: Status` | Show listener state and counts. |
-| `Gentle Live: Previous Change` / editor title Previous button | Move the real editor selection to the previous change hunk, wrapping around. |
-| `Gentle Live: Next Change` / editor title Next button | Move the real editor selection to the next change hunk, wrapping around. |
-| `Gentle Live: Clear Highlights` / editor title clear button | Clear all current highlights, session state, and `gentleLive.hasChanges`. |
+| `Gentle Live: Previous Change` / editor title Previous button | Move the real editor cursor to the previous change hunk, wrapping around. |
+| `Gentle Live: Next Change` / editor title Next button | Move the real editor cursor to the next change hunk, wrapping around. |
+| `Gentle Live: Clear File Highlights` / editor title clear button | Clear only the active tracked file's highlights/session and `gentleLive.hasChanges`; other files stay highlighted. Chord: `space v` (`gentleLive.hasChanges`). |
+| `Gentle Live: Clear All Highlights` | Clear every tracked file's highlights/session and both contexts. Chord: `space shift+v` (`Space V`, `gentleLive.hasAnyChanges`). |
 | `[` then `h` | Previous change while the editor is focused in normal Neovim mode and the active file has changes (`editorTextFocus && neovim.mode == normal && gentleLive.hasChanges`). |
 | `]` then `h` | Next change with the same scope. |
-| `Space` then `L` then `C` | Clear highlights with the same scope (`space l c`). |
 
 Editor title buttons appear only when the active editor has tracked changes
-(`gentleLive.hasChanges`). Navigation moves `editor.selection` to the target
-line and reveals it centered only when outside the viewport; it never opens,
-saves, or edits files. Files stay fully editable by the user.
+(`gentleLive.hasChanges`); `gentleLive.hasAnyChanges` tracks any highlighted file.
+Navigation moves the cursor to a collapsed selection at the target line start and reveals it centered only when outside the viewport; it never opens, saves, or edits files. Files stay fully editable.
 
 ## Highlights and removed text
 
@@ -95,11 +94,12 @@ recomputed against the latest `after`, so decorations and navigation stay
 aligned after inserts, deletions, or shifts. Decorations refresh on every visible
 editor for the document and when active/visible editors change.
 
-Manual user edits, dirty buffers, or unrelated changes to a tracked document
-clear that file's highlights and session immediately—stale marks are never left
-behind. `Clear Highlights` clears all current highlights, session state, and
-`gentleLive.hasChanges` without stopping the listener. `Stop`, deactivation, and
-disposal clear all decorations/types, state, commands, and listeners.
+Dirty documents and manual edits clear that file's highlights/session. A clean
+document refresh that mismatches `lastAfter` hides stale marks but keeps the
+baseline, so a later matching sender event preserves accumulation and shifted
+ranges; a nonmatching event resets that file's baseline. `Clear File Highlights`
+clears the active file only; `Clear All Highlights` clears all files/session/
+context without stopping; `Stop`/deactivation/disposal clear everything.
 
 ## Address and custom endpoint
 
@@ -131,7 +131,7 @@ binds it again.
 | Transport | One newline-terminated JSON `{kind:"change",project,path,before,after}` per local connection. Malformed, incomplete, wrong-kind, invalid-UTF-8, or oversized frames are ignored. |
 | Containment | `project` must exactly match a canonical workspace folder root. `path` must be a local absolute path inside that root after `realpath`; `..` traversal, sibling prefixes, directories, symlinks escaping the root, devices, and UNC/remote paths are rejected. |
 | Content checks | The target must be a regular local file within size bounds; disk bytes must exactly match `after` (stale events ignored). Binary/NUL or non-UTF-8 files are ignored. |
-| Unsaved work | Dirty open documents, stale clean documents, and documents whose content does not match `after` are rejected without opening, revealing, saving, reverting, or applying edits. Manual edits/unrelated changes clear that file's highlights and session; navigation is a no-op. |
+| Unsaved work | Dirty open documents, stale clean documents, and documents whose content does not match `after` are rejected without opening, revealing, saving, reverting, or applying edits. Manual/dirty edits clear that file; clean mismatches hide stale marks while keeping the baseline for a matching later sender event; navigation is a no-op on stale files. |
 | Private paths | Credential/private paths are never opened or highlighted: `.git`, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.npm`, `.yarn`, `.pki`, `.password-store`, `secrets`, `credentials`, `.1password`, `.bitwarden`, `gcloud`, `.terraform`; `.env` and any `.env*` prefix; `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`; key/credential names; and suffixes such as `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.kdbx`, `.gpg`, `.crt`. |
 | In-editor decorations | Stable `TextEditorDecorationType`/`setDecorations` on the real editable editor opened with `preview: false` and `preserveFocus: true`. No `WebviewPanel`, review tab, fake inserted lines, Accept/Discard, write, save, revert, rollback, or diff-setting change exists. Decoration types are disposed on `Stop`/deactivation. |
 | Hover rendering | `MarkdownString` with `supportHtml: false` and `isTrusted: false`; arbitrary removed lines are appended with literal text (`appendText`), never raw HTML or command URIs; bounded to 20 lines and 300 characters per line with an explicit truncation note. |
@@ -147,8 +147,8 @@ binds it again.
   missing or deleted file.
 - Dirty editor buffers with unsaved changes, and clean documents whose content
   is still stale.
-- Manual or unrelated changes that break the tracked change chain; that file's
-  highlights/session clear and the next matching Pi event starts a new baseline.
+- Manual/unrelated changes that break the tracked chain; dirty edits clear the
+  file, clean mismatches hide stale marks, and a nonmatching next event resets its baseline.
 - Navigation in files without safe hunks or active tracked changes.
 - Removing text as editable rows: removed content is hover-only by stable-API
   design.
@@ -175,10 +175,9 @@ binds it again.
   sender logging).
 - **Removed lines are not visible as red rows:** that is the stable-API
   limitation; hover the red anchor or modified-line accent instead.
-- **Highlights disappeared unexpectedly:** an unsaved edit or unrelated change
-  cleared that file's change chain; the next matching Pi event starts a new
-  baseline. Press `Space L C` or run `Gentle Live: Clear Highlights` to clear
-  intentionally.
+- **Highlights disappeared unexpectedly:** dirty manual edits clear that file;
+  clean mismatches hide stale marks and a nonmatching Pi event resets the baseline.
+  Press `space v` to clear the active file or `space shift+v` (`Space V`) to clear all.
 
 ## Source, docs, and license
 

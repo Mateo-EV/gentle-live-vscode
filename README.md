@@ -50,18 +50,17 @@ another VS Code window already owns it, stop that receiver, then run
 | Action | How |
 | --- | --- |
 | Navigate changes in the active file | Editor title `Previous` / `Next` buttons, or `Gentle Live: Previous Change` / `Gentle Live: Next Change` |
-| Clear current highlights | Editor title clear button, `Gentle Live: Clear Highlights`, or `Space L C` |
-| Keyboard navigation | With the editor focused in normal Neovim mode and the active file changed: `[` then `h` (previous), `]` then `h` (next), `Space` then `L` then `C` (clear) |
+| Clear highlights | `Gentle Live: Clear File Highlights` (editor title clear button, `space v`); `Gentle Live: Clear All Highlights` (`space shift+v` / `Space V`) |
+| Keyboard navigation | While editor focused in normal Neovim mode and active file changed: `[` then `h` (previous), `]` then `h` (next) |
 | Control the receiver | `Gentle Live: Start`, `Gentle Live: Stop`, `Gentle Live: Status` |
 
 Editor title buttons and `gentleLive.hasChanges` appear only when the active
-editor has tracked changes. Navigation moves the real editor selection (and
-wraps around) without writing or saving; it reveals the target centered only
-when outside the viewport. `Clear Highlights` clears all current highlights,
-session state, and the context flag without stopping the listener. `Stop` and
-deactivation clear all decorations/types and accumulated session state. Changes
-for the same file accumulate from its first valid baseline to its latest valid
-`after`.
+editor has tracked changes; `gentleLive.hasAnyChanges` tracks any highlighted file.
+Navigation moves the real editor cursor to a collapsed selection (wrapping around)
+without writing or saving and reveals centered only when outside the viewport.
+`Clear File Highlights` (`space v`) clears the active file; `Clear All Highlights`
+(`space shift+v`) clears all files; `Stop`/deactivation clear all state while
+keeping per-file first-baseline->latest-after accumulation.
 
 **Stable-API limitation:** removed lines appear in a hover attached to the
 relevant line/range, not as editable red rows or fake inserted lines. The file
