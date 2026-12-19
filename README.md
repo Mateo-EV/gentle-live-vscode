@@ -30,10 +30,10 @@ This repository contains both halves of Gentle Live:
      build locally from `vscode/` (see [Local VSIX](#local-vsix)).
 
    ```bash
-   code --install-extension gentle-live-vscode-0.4.0.vsix
+   code --install-extension gentle-live-vscode-0.4.1.vsix
    ```
 
-4. **Open the same project folder** in a trusted VS Code window. The status bar
+4. **Open the same project folder** (or a nested folder inside it) in a trusted VS Code window. The status bar
    should show `Gentle Live: listening`.
 
 5. **Use Pi normally.** A successful `write` or `edit` opens or reveals the saved
@@ -117,8 +117,8 @@ fails with `EACCES`.
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
-code --install-extension ../gentle-live-vscode-0.4.0.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
+code --install-extension ../gentle-live-vscode-0.4.1.vsix
 ```
 
 The extension has no runtime dependencies and makes no external network calls.

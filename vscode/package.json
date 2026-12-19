@@ -2,7 +2,7 @@
   "name": "gentle-live-vscode",
   "displayName": "Gentle Live Edits",
   "description": "Inline red/green highlights and removed-line hover for Pi/Gentle Shell file changes inside the editable VS Code file.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "Mateo-EV",
   "license": "Apache-2.0",
   "repository": {

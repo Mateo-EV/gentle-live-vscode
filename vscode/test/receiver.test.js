@@ -920,6 +920,7 @@ test('rejects outside, sibling-prefix, traversal, non-exact project, directory, 
     const traversalAttempt = path.join(root, '..', 'outside', 'outside.txt');
     const frames = [
       makeFrame(ctx, outsideFile, '', outsideContent),
+      makeFrame(ctx, outsideFile, '', outsideContent, { project: path.dirname(root) }),
       makeFrame(ctx, siblingFile, '', outsideContent),
       makeFrame(ctx, nestedFile, '', outsideContent, { project: canonical(nestedDir) }),
       makeFrame(ctx, nestedFile, '', outsideContent, { path: traversalAttempt }),
@@ -958,6 +959,30 @@ test('rejects outside, sibling-prefix, traversal, non-exact project, directory, 
         // Temporary base cleanup removes it.
       }
     }
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test('accepts an ancestor Pi project when the changed file is inside a workspace folder', async () => {
+  const ctx = await setup({ tag: 'ancestor-project' });
+  try {
+    await ctx.receiver.activate();
+    const root = canonical(ctx.scratch.workspace);
+    const project = path.dirname(root);
+    const file = path.join(root, 'ancestor.txt');
+    const before = 'old line\n';
+    const after = 'new line\n';
+    fs.writeFileSync(file, after, 'utf8');
+
+    const accepted = ctx.receiver.getStatus().accepted;
+    await sendChange(ctx.endpoint, makeFrame(ctx, file, before, after, { project }));
+    await waitFor(() => ctx.receiver.getStatus().accepted === accepted + 1);
+
+    const editor = editorFor(ctx, file);
+    assert.equal(optionsFor(editor, redAccentType(ctx)).length, 1);
+    assert.equal(optionsFor(editor, addedType(ctx)).length, 1);
+    assert.equal(ctx.mock.webviewPanelCalls.length, 0);
   } finally {
     await ctx.cleanup();
   }

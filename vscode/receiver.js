@@ -982,8 +982,10 @@ function createReceiver(host, options = {}) {
       return;
     }
     const projectKey = normalizeForCompare(platform, projectCanonical);
-    const matchedRoot = state.roots.find((root) => root.key === projectKey);
-    if (!matchedRoot) {
+    const projectRoots = state.roots.filter(
+      (root) => root.key === projectKey || isWithinRoot(projectCanonical, root.canonical, platform)
+    );
+    if (projectRoots.length === 0) {
       ignoreEvent();
       return;
     }
@@ -1012,7 +1014,10 @@ function createReceiver(host, options = {}) {
       ignoreEvent();
       return;
     }
-    if (!isWithinRoot(matchedRoot.canonical, canonicalFile, platform)) {
+    const matchedRoot = projectRoots.find((root) =>
+      isWithinRoot(root.canonical, canonicalFile, platform)
+    );
+    if (!matchedRoot) {
       ignoreEvent();
       return;
     }

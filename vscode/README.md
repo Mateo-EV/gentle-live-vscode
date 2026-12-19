@@ -22,15 +22,15 @@ never applies edits, saves, reverts, offers Accept/Discard, or steals focus.
   ```bash
   cd vscode
   npm test
-  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.0.vsix
-  code --install-extension ../gentle-live-vscode-0.4.0.vsix
+  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
+  code --install-extension ../gentle-live-vscode-0.4.1.vsix
   ```
 
 The extension has no runtime dependencies and makes no external network calls.
 
 ## Quick setup
 
-1. In VS Code, open a trusted local folder that matches the Pi project root.
+1. In VS Code, open a trusted local folder inside the Pi project root (the same folder or a nested project folder).
 2. Confirm the status bar says `Gentle Live: listening` (it auto-starts on
    activation).
 3. Install the companion sender from the repository root:
@@ -129,7 +129,7 @@ binds it again.
 | --- | --- |
 | Activation | Listens only in a trusted local VS Code workspace with a local folder. Untrusted, remote, or folderless windows do not listen. |
 | Transport | One newline-terminated JSON `{kind:"change",project,path,before,after}` per local connection. Malformed, incomplete, wrong-kind, invalid-UTF-8, or oversized frames are ignored. |
-| Containment | `project` must exactly match a canonical workspace folder root. `path` must be a local absolute path inside that root after `realpath`; `..` traversal, sibling prefixes, directories, symlinks escaping the root, devices, and UNC/remote paths are rejected. |
+| Containment | `project` must match a canonical workspace folder root or be an ancestor directory containing it. `path` must still be a local absolute path inside a workspace folder after `realpath`; `..` traversal, sibling prefixes, directories, symlinks escaping the root, devices, and UNC/remote paths are rejected. |
 | Content checks | The target must be a regular local file within size bounds; disk bytes must exactly match `after` (stale events ignored). Binary/NUL or non-UTF-8 files are ignored. |
 | Unsaved work | Dirty open documents, stale clean documents, and documents whose content does not match `after` are rejected without opening, revealing, saving, reverting, or applying edits. Manual/dirty edits clear that file; clean mismatches hide stale marks while keeping the baseline for a matching later sender event; navigation is a no-op on stale files. |
 | Private paths | Credential/private paths are never opened or highlighted: `.git`, `.ssh`, `.gnupg`, `.aws`, `.azure`, `.kube`, `.docker`, `.npm`, `.yarn`, `.pki`, `.password-store`, `secrets`, `credentials`, `.1password`, `.bitwarden`, `gcloud`, `.terraform`; `.env` and any `.env*` prefix; `.npmrc`, `.netrc`, `.pypirc`, `.git-credentials`; key/credential names; and suffixes such as `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.ppk`, `.kdbx`, `.gpg`, `.crt`. |
@@ -141,8 +141,8 @@ binds it again.
 ## Ignored cases
 
 - Shell commands that modify files without Pi `write`/`edit` events.
-- Changes for a different project root, another workspace, or files outside the
-  matched canonical root.
+- Changes whose Pi project does not contain the workspace folder, files outside
+  every workspace folder, or files from another workspace.
 - Events whose `after` no longer matches the file on disk, or that target a
   missing or deleted file.
 - Dirty editor buffers with unsaved changes, and clean documents whose content
@@ -168,9 +168,9 @@ binds it again.
   window or Neovim), then run `Gentle Live: Start`.
 - **Invalid endpoint:** set `GENTLE_LIVE_SOCKET` to a local named pipe on
   Windows or a local Unix socket path, and restart both sides.
-- **No highlights appear:** confirm the Pi session project root matches the
-  workspace folder, the active file has tracked changes, and the file is not
-  dirty/stale/private/binary/over 256 KiB. Check the sender log at
+- **No highlights appear:** confirm the Pi session project root contains the
+  workspace folder (open the project root or a nested folder inside it), the
+  active file has tracked changes, and the file is not dirty/stale/private/binary/over 256 KiB. Check the sender log at
   `~/.pi/agent/gentle-live.log` for a `sent` line (`GENTLE_LIVE_LOG=0` disables
   sender logging).
 - **Removed lines are not visible as red rows:** that is the stable-API
