@@ -12,7 +12,7 @@ test('package manifest is installable as a local VS Code extension with inline h
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   assert.equal(manifest.name, 'gentle-live-vscode');
-  assert.equal(manifest.version, '0.4.2');
+  assert.equal(manifest.version, '0.4.3');
   assert.equal(manifest.publisher, 'Mateo-EV');
   assert.equal(manifest.license, 'Apache-2.0');
   assert.equal(manifest.engines.vscode, '^1.90.0');
