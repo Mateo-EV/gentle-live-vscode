@@ -535,18 +535,20 @@ function createReceiver(host, options = {}) {
     }
     decorationTypes = {
       added: host.window.createTextEditorDecorationType({
-        backgroundColor: new host.ThemeColor('diffEditor.insertedLineBackground'),
+        backgroundColor: new host.ThemeColor('gentleLive.addedLineBackground'),
         isWholeLine: true,
       }),
       removedAnchor: host.window.createTextEditorDecorationType({
-        backgroundColor: new host.ThemeColor('diffEditor.removedLineBackground'),
-        border: '1px solid',
-        borderColor: new host.ThemeColor('diffEditor.removedTextBackground'),
+        backgroundColor: new host.ThemeColor('gentleLive.removedLineBackground'),
+        borderStyle: 'solid',
+        borderWidth: '0 0 0 2px',
+        borderColor: new host.ThemeColor('gentleLive.removedAccent'),
         isWholeLine: true,
       }),
       modifiedAccent: host.window.createTextEditorDecorationType({
-        border: '1px solid',
-        borderColor: new host.ThemeColor('diffEditor.removedTextBackground'),
+        borderStyle: 'solid',
+        borderWidth: '0 0 0 2px',
+        borderColor: new host.ThemeColor('gentleLive.removedAccent'),
         isWholeLine: true,
       }),
     };

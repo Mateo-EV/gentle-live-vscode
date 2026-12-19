@@ -12,7 +12,7 @@ test('package manifest is installable as a local VS Code extension with inline h
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   assert.equal(manifest.name, 'gentle-live-vscode');
-  assert.equal(manifest.version, '0.4.1');
+  assert.equal(manifest.version, '0.4.2');
   assert.equal(manifest.publisher, 'Mateo-EV');
   assert.equal(manifest.license, 'Apache-2.0');
   assert.equal(manifest.engines.vscode, '^1.90.0');
@@ -52,7 +52,17 @@ test('package manifest is installable as a local VS Code extension with inline h
     assert.match(entry.icon || '', /^\$\(arrow-(up|down)\)$/, `${command} needs an arrow button icon`);
   }
 
-  assert.equal(manifest.contributes.colors, undefined, 'no custom decoration colors are contributed');
+  const colorIds = (manifest.contributes.colors || []).map((color) => color.id).sort();
+  assert.deepEqual(colorIds, [
+    'gentleLive.addedLineBackground',
+    'gentleLive.removedAccent',
+    'gentleLive.removedLineBackground',
+  ]);
+  for (const color of manifest.contributes.colors) {
+    for (const theme of ['dark', 'light', 'highContrast']) {
+      assert.match(color.defaults[theme], /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/);
+    }
+  }
 
   const titleMenus = manifest.contributes.menus && manifest.contributes.menus['editor/title'];
   assert.ok(Array.isArray(titleMenus), 'editor/title buttons should be contributed');

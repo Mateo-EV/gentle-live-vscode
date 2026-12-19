@@ -44,7 +44,7 @@ mock = createMockHost({
   onDecoration: (editor, type, ranges) => {
     if (emitted) return;
     const backgroundColor = type.options && type.options.backgroundColor && type.options.backgroundColor.id;
-    if (backgroundColor !== 'diffEditor.insertedLineBackground') return;
+    if (backgroundColor !== 'gentleLive.addedLineBackground') return;
     if (!Array.isArray(ranges) || ranges.length === 0) return;
     emitted = true;
     const show = mock.workspaceState.showCalls.at(-1);

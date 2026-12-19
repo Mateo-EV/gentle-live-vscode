@@ -22,8 +22,8 @@ From a clean checkout with no VSIX tracked:
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
-unzip -l ../gentle-live-vscode-0.4.1.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.2.vsix
+unzip -l ../gentle-live-vscode-0.4.2.vsix
 ```
 
 Confirm the VSIX contains only the runtime extension (`extension.js`,
@@ -33,7 +33,7 @@ configuration, or secrets.
 
 Metadata checklist:
 
-- [ ] `vscode/package.json`: `publisher` is `Mateo-EV`, version is `0.4.1` for
+- [ ] `vscode/package.json`: `publisher` is `Mateo-EV`, version is `0.4.2` for
       this release, `repository.directory` is `vscode`, and homepage/bugs
       point to `Mateo-EV/gentle-live-vscode`.
 - [ ] `vscode/README.md` is self-contained, matches the current controls and
@@ -56,7 +56,7 @@ npx --yes @vscode/vsce@4.1.1 publish --no-dependencies
 
 Versioning:
 
-- Keep `0.4.1` for this release.
+- Keep `0.4.2` for this release.
 - Before every later publish, bump `version` in `vscode/package.json` using
   semantic versioning. The Marketplace rejects a duplicate version.
 - Update `vscode/README.md` if behavior or controls changed, and keep any
@@ -69,10 +69,10 @@ fallback:
 
 ```bash
 cd vscode
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
-gh release create v0.4.1 ../gentle-live-vscode-0.4.1.vsix \
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.2.vsix
+gh release create v0.4.2 ../gentle-live-vscode-0.4.2.vsix \
   --repo Mateo-EV/gentle-live-vscode \
-  --title "Gentle Live Edits 0.4.1" \
+  --title "Gentle Live Edits 0.4.2" \
   --notes "Same-file editable inline highlights with safe removed-line hover and clear/navigation controls."
 ```
 

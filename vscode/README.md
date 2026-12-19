@@ -22,8 +22,8 @@ never applies edits, saves, reverts, offers Accept/Discard, or steals focus.
   ```bash
   cd vscode
   npm test
-  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
-  code --install-extension ../gentle-live-vscode-0.4.1.vsix
+  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.2.vsix
+  code --install-extension ../gentle-live-vscode-0.4.2.vsix
   ```
 
 The extension has no runtime dependencies and makes no external network calls.
@@ -66,17 +66,27 @@ Navigation moves the cursor to a collapsed selection at the target line start an
 
 ## Highlights and removed text
 
-- **Added changed lines:** whole-line green background using
-  `diffEditor.insertedLineBackground`.
-- **Replacement:** green added lines plus a red modified accent using
-  `diffEditor.removedTextBackground`; hover shows the removed lines.
+- **Added changed lines:** soft whole-line background using the contributed
+  highlight color `gentleLive.addedLineBackground` (muted syntax green).
+- **Replacement:** the added line keeps its green background and gets a thin red
+  left accent (`gentleLive.removedAccent`); hover shows the removed lines.
 - **Pure deletion:** red anchor nearest the deletion point (including EOF and
-  empty-file cases) using `diffEditor.removedLineBackground` and
-  `diffEditor.removedTextBackground`; hover shows removed text.
+  empty-file cases) using `gentleLive.removedLineBackground` plus a red left
+  accent; hover shows removed text.
 - **Newline-only change:** a red anchor and hover on the nearest line describe
   the EOF newline change; it remains navigable.
-- **Theme-aware:** all colors use VS Code diff theme colors, not custom color
-  contributions.
+- **Theme-aware:** the extension contributes dark, light, and high-contrast
+  defaults tuned to the One Dark palette (for example `#98c37924` and
+  `#e06c7524` on One Dark Pro Darker). Override them in settings if you want
+  another balance:
+
+  ```json
+  "workbench.colorCustomizations": {
+    "gentleLive.addedLineBackground": "#98c37924",
+    "gentleLive.removedLineBackground": "#e06c7524",
+    "gentleLive.removedAccent": "#e06c75"
+  }
+  ```
 
 Stable VS Code APIs cannot render editable removed rows inside a real file
 without proposing new APIs or altering document text. Removed lines therefore

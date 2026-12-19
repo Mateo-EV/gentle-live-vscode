@@ -30,7 +30,7 @@ This repository contains both halves of Gentle Live:
      build locally from `vscode/` (see [Local VSIX](#local-vsix)).
 
    ```bash
-   code --install-extension gentle-live-vscode-0.4.1.vsix
+   code --install-extension gentle-live-vscode-0.4.2.vsix
    ```
 
 4. **Open the same project folder** (or a nested folder inside it) in a trusted VS Code window. The status bar
@@ -61,6 +61,12 @@ without writing or saving and reveals centered only when outside the viewport.
 `Clear File Highlights` (`space v`) clears the active file; `Clear All Highlights`
 (`space shift+v`) clears all files; `Stop`/deactivation clear all state while
 keeping per-file first-baseline->latest-after accumulation.
+
+**Colors:** added lines use muted green (`gentleLive.addedLineBackground`), deleted
+or modified zones use a soft red left accent (`gentleLive.removedAccent`), and
+deletion anchors use a red background (`gentleLive.removedLineBackground`).
+All three have dark/light/high-contrast defaults and can be overridden in
+`workbench.colorCustomizations`.
 
 **Stable-API limitation:** removed lines appear in a hover attached to the
 relevant line/range, not as editable red rows or fake inserted lines. The file
@@ -117,8 +123,8 @@ fails with `EACCES`.
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.1.vsix
-code --install-extension ../gentle-live-vscode-0.4.1.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.2.vsix
+code --install-extension ../gentle-live-vscode-0.4.2.vsix
 ```
 
 The extension has no runtime dependencies and makes no external network calls.

@@ -2,7 +2,7 @@
   "name": "gentle-live-vscode",
   "displayName": "Gentle Live Edits",
   "description": "Inline red/green highlights and removed-line hover for Pi/Gentle Shell file changes inside the editable VS Code file.",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publisher": "Mateo-EV",
   "license": "Apache-2.0",
   "repository": {
@@ -34,6 +34,35 @@
     "onStartupFinished"
   ],
   "contributes": {
+    "colors": [
+      {
+        "id": "gentleLive.addedLineBackground",
+        "description": "Background for lines added or changed by the agent.",
+        "defaults": {
+          "dark": "#98c37924",
+          "light": "#28a74524",
+          "highContrast": "#98c3794d"
+        }
+      },
+      {
+        "id": "gentleLive.removedLineBackground",
+        "description": "Background for the affected line where the agent removed or replaced content.",
+        "defaults": {
+          "dark": "#e06c7524",
+          "light": "#cf222e20",
+          "highContrast": "#e06c7540"
+        }
+      },
+      {
+        "id": "gentleLive.removedAccent",
+        "description": "Left border accent marking removed or modified zones.",
+        "defaults": {
+          "dark": "#e06c75",
+          "light": "#cf222e",
+          "highContrast": "#ff7b85"
+        }
+      }
+    ],
     "commands": [
       {
         "command": "gentleLive.start",

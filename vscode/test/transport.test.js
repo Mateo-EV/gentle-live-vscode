@@ -95,11 +95,11 @@ test('child-owned scratch receiver talks over the real local pipe using same Pi 
     assert.ok(
       highlight.decorations.some(
         (decoration) =>
-          decoration.backgroundColor === 'diffEditor.insertedLineBackground' && decoration.isWholeLine === true
+          decoration.backgroundColor === 'gentleLive.addedLineBackground' && decoration.isWholeLine === true
       )
     );
     assert.ok(
-      highlight.decorations.some((decoration) => decoration.borderColor === 'diffEditor.removedTextBackground')
+      highlight.decorations.some((decoration) => decoration.borderColor === 'gentleLive.removedAccent')
     );
 
     child.stdin.write(`${JSON.stringify({ action: 'stop' })}\n`);

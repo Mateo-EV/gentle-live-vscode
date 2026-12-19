@@ -105,14 +105,14 @@ function activeTypes(ctx, predicate) {
 function addedType(ctx) {
   return activeTypes(
     ctx,
-    (options) => options && options.backgroundColor && options.backgroundColor.id === 'diffEditor.insertedLineBackground'
+    (options) => options && options.backgroundColor && options.backgroundColor.id === 'gentleLive.addedLineBackground'
   ).at(-1);
 }
 
 function redAnchorType(ctx) {
   return activeTypes(
     ctx,
-    (options) => options && options.backgroundColor && options.backgroundColor.id === 'diffEditor.removedLineBackground'
+    (options) => options && options.backgroundColor && options.backgroundColor.id === 'gentleLive.removedLineBackground'
   ).at(-1);
 }
 
@@ -122,7 +122,7 @@ function redAccentType(ctx) {
     (options) =>
       options &&
       options.borderColor &&
-      options.borderColor.id === 'diffEditor.removedTextBackground' &&
+      options.borderColor.id === 'gentleLive.removedAccent' &&
       !options.backgroundColor
   ).at(-1);
 }
@@ -188,11 +188,14 @@ test('valid edit opens the actual editable file with stable theme decorations an
     assert.ok(accent, 'red modified accent decoration type exists');
 
     assert.ok(added.options.backgroundColor instanceof MockThemeColor);
-    assert.equal(added.options.backgroundColor.id, 'diffEditor.insertedLineBackground');
+    assert.equal(added.options.backgroundColor.id, 'gentleLive.addedLineBackground');
     assert.equal(added.options.isWholeLine, true);
-    assert.equal(anchor.options.backgroundColor.id, 'diffEditor.removedLineBackground');
-    assert.equal(anchor.options.borderColor.id, 'diffEditor.removedTextBackground');
-    assert.equal(accent.options.borderColor.id, 'diffEditor.removedTextBackground');
+    assert.equal(anchor.options.backgroundColor.id, 'gentleLive.removedLineBackground');
+    assert.equal(anchor.options.borderColor.id, 'gentleLive.removedAccent');
+    assert.equal(anchor.options.borderWidth, '0 0 0 2px');
+    assert.equal(accent.options.borderColor.id, 'gentleLive.removedAccent');
+    assert.equal(accent.options.borderWidth, '0 0 0 2px');
+    assert.equal(accent.options.backgroundColor, undefined);
 
     const addedOptions = optionsFor(editor, added);
     assert.deepEqual(rangeLines(addedOptions), [0, 1]);
