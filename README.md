@@ -1,17 +1,21 @@
 # Gentle Live Edits
 
+![Gentle Live Edits cover](docs/media/cover.png)
+
 Stream Pi / Gentle Shell `write` and `edit` results to VS Code and highlight each
-changed file **inside the real editable editor**: green whole-line added/changed
+changed file **inside the real editable editor**: blue whole-line added/changed
 highlights, red deletion/modified anchors, and removed text in a safe hover. The
 extension never applies, saves, reverts, or steals focus, and it creates no
 separate read-only review tab.
+
+![Gentle Live Edits highlighting a change in the editable VS Code editor](docs/media/vscode-live.png)
 
 This repository contains both halves of Gentle Live:
 
 | Part | Location | What it does |
 | --- | --- | --- |
 | Pi / Gentle Shell sender | repository root (`extensions/gentle-live-edits.ts`) | Sends successful `write`/`edit` snapshots to the local Gentle Live address. |
-| VS Code receiver | `vscode/` | Opens or reveals the editable file with stable in-editor green/red highlights and removed lines in hover. |
+| VS Code receiver | `vscode/` | Opens or reveals the editable file with stable in-editor blue/red highlights and removed lines in hover. |
 
 ## Quick start (Gentle Shell / Pi + VS Code)
 

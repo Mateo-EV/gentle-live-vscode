@@ -2,7 +2,7 @@
 
 Receive Pi / Gentle Shell `write` and `edit` results over a local socket and
 highlight changes **inside the real editable file** in VS Code. Added or changed
-lines get a green whole-line background; removed text appears in a red anchor or
+lines get a blue whole-line background; removed text appears in a red anchor or
 modified-line hover. There is no separate read-only review tab, and the extension
 never applies edits, saves, reverts, offers Accept/Discard, or steals focus.
 
@@ -68,7 +68,7 @@ Navigation moves the cursor to a collapsed selection at the target line start an
 
 - **Added changed lines:** soft whole-line background using the contributed
   highlight color `gentleLive.addedLineBackground` (muted syntax blue).
-- **Replacement:** the added line keeps its green background and gets a thin red
+- **Replacement:** the added line keeps its blue background and gets a thin red
   left accent (`gentleLive.removedAccent`); hover shows the removed lines.
 - **Pure deletion:** red anchor nearest the deletion point (including EOF and
   empty-file cases) using `gentleLive.removedLineBackground` plus a red left
