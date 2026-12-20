@@ -12,7 +12,7 @@ test('package manifest is installable as a local VS Code extension with inline h
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   assert.equal(manifest.name, 'gentle-live-vscode');
-  assert.equal(manifest.version, '0.4.3');
+  assert.equal(manifest.version, '0.4.4');
   assert.equal(manifest.publisher, 'Mateo-EV');
   assert.equal(manifest.license, 'Apache-2.0');
   assert.equal(manifest.engines.vscode, '^1.90.0');
@@ -77,16 +77,14 @@ test('package manifest is installable as a local VS Code extension with inline h
   }
 
   const keybindings = manifest.contributes.keybindings;
-  assert.ok(Array.isArray(keybindings), 'navigation and clear chords should be contributed');
+  assert.ok(Array.isArray(keybindings), 'navigation chords should be contributed');
   const expectedScope = 'editorTextFocus && neovim.mode == normal && gentleLive.hasChanges';
-  const expectedAnyScope = 'editorTextFocus && neovim.mode == normal && gentleLive.hasAnyChanges';
   const expectedBindings = [
     ['gentleLive.previous', '[ h', expectedScope],
     ['gentleLive.next', '] h', expectedScope],
-    ['gentleLive.clear', 'space v', expectedScope],
-    ['gentleLive.clearAll', 'space shift+v', expectedAnyScope],
   ];
   assert.equal(keybindings.length, expectedBindings.length);
+  assert.ok(!keybindings.some((binding) => /^space\b/i.test(binding.key)), 'Space chords conflict with VSCode Neovim leader handling');
   for (const [command, key, scope] of expectedBindings) {
     const binding = keybindings.find((entry) => entry.command === command);
     assert.ok(binding, `${command} should have a keybinding`);

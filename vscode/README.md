@@ -22,8 +22,8 @@ never applies edits, saves, reverts, offers Accept/Discard, or steals focus.
   ```bash
   cd vscode
   npm test
-  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.3.vsix
-  code --install-extension ../gentle-live-vscode-0.4.3.vsix
+  npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.4.vsix
+  code --install-extension ../gentle-live-vscode-0.4.4.vsix
   ```
 
 The extension has no runtime dependencies and makes no external network calls.
@@ -44,7 +44,8 @@ The extension has no runtime dependencies and makes no external network calls.
    editor (`preview: false`, `preserveFocus: true`) and highlights update in
    place. Hover the red anchor or modified-line accent to read removed lines.
 5. Navigate with the editor title buttons, palette commands, or editor chords
-   below. Clear the active file with `space v` or all files with `space shift+v` (`Space V`).
+   below. Clear the active file with `Gentle Live: Clear File Highlights` or all
+   files with `Gentle Live: Clear All Highlights`.
 
 ## Controls
 
@@ -55,8 +56,8 @@ The extension has no runtime dependencies and makes no external network calls.
 | `Gentle Live: Status` | Show listener state and counts. |
 | `Gentle Live: Previous Change` / editor title Previous button | Move the real editor cursor to the previous change hunk, wrapping around. |
 | `Gentle Live: Next Change` / editor title Next button | Move the real editor cursor to the next change hunk, wrapping around. |
-| `Gentle Live: Clear File Highlights` / editor title clear button | Clear only the active tracked file's highlights/session and `gentleLive.hasChanges`; other files stay highlighted. Chord: `space v` (`gentleLive.hasChanges`). |
-| `Gentle Live: Clear All Highlights` | Clear every tracked file's highlights/session and both contexts. Chord: `space shift+v` (`Space V`, `gentleLive.hasAnyChanges`). |
+| `Gentle Live: Clear File Highlights` / editor title clear button | Clear only the active tracked file's highlights/session and `gentleLive.hasChanges`; other files stay highlighted. |
+| `Gentle Live: Clear All Highlights` | Clear every tracked file's highlights/session and both contexts. |
 | `[` then `h` | Previous change while the editor is focused in normal Neovim mode and the active file has changes (`editorTextFocus && neovim.mode == normal && gentleLive.hasChanges`). |
 | `]` then `h` | Next change with the same scope. |
 
@@ -187,7 +188,11 @@ binds it again.
   limitation; hover the red anchor or modified-line accent instead.
 - **Highlights disappeared unexpectedly:** dirty manual edits clear that file;
   clean mismatches hide stale marks and a nonmatching Pi event resets the baseline.
-  Press `space v` to clear the active file or `space shift+v` (`Space V`) to clear all.
+  Use `Gentle Live: Clear File Highlights` or `Gentle Live: Clear All Highlights`.
+
+No Space-prefixed chords are contributed by the extension: in VS Code they
+conflict with VSCode Neovim's Space leader handling. Map the two clear commands
+in your own Neovim init if you want `<leader>v` / `<leader>V`.
 
 ## Source, docs, and license
 

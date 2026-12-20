@@ -2,7 +2,7 @@
   "name": "gentle-live-vscode",
   "displayName": "Gentle Live Edits",
   "description": "Inline red/green highlights and removed-line hover for Pi/Gentle Shell file changes inside the editable VS Code file.",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "publisher": "Mateo-EV",
   "license": "Apache-2.0",
   "repository": {
@@ -132,16 +132,6 @@
         "command": "gentleLive.next",
         "key": "] h",
         "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
-      },
-      {
-        "command": "gentleLive.clear",
-        "key": "space v",
-        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasChanges"
-      },
-      {
-        "command": "gentleLive.clearAll",
-        "key": "space shift+v",
-        "when": "editorTextFocus && neovim.mode == normal && gentleLive.hasAnyChanges"
       }
     ]
   },

@@ -34,7 +34,7 @@ This repository contains both halves of Gentle Live:
      build locally from `vscode/` (see [Local VSIX](#local-vsix)).
 
    ```bash
-   code --install-extension gentle-live-vscode-0.4.3.vsix
+   code --install-extension gentle-live-vscode-0.4.4.vsix
    ```
 
 4. **Open the same project folder** (or a nested folder inside it) in a trusted VS Code window. The status bar
@@ -54,7 +54,7 @@ another VS Code window already owns it, stop that receiver, then run
 | Action | How |
 | --- | --- |
 | Navigate changes in the active file | Editor title `Previous` / `Next` buttons, or `Gentle Live: Previous Change` / `Gentle Live: Next Change` |
-| Clear highlights | `Gentle Live: Clear File Highlights` (editor title clear button, `space v`); `Gentle Live: Clear All Highlights` (`space shift+v` / `Space V`) |
+| Clear highlights | `Gentle Live: Clear File Highlights` (editor title clear button); `Gentle Live: Clear All Highlights` |
 | Keyboard navigation | While editor focused in normal Neovim mode and active file changed: `[` then `h` (previous), `]` then `h` (next) |
 | Control the receiver | `Gentle Live: Start`, `Gentle Live: Stop`, `Gentle Live: Status` |
 
@@ -62,9 +62,11 @@ Editor title buttons and `gentleLive.hasChanges` appear only when the active
 editor has tracked changes; `gentleLive.hasAnyChanges` tracks any highlighted file.
 Navigation moves the real editor cursor to a collapsed selection (wrapping around)
 without writing or saving and reveals centered only when outside the viewport.
-`Clear File Highlights` (`space v`) clears the active file; `Clear All Highlights`
-(`space shift+v`) clears all files; `Stop`/deactivation clear all state while
-keeping per-file first-baseline->latest-after accumulation.
+`Clear File Highlights` clears the active file; `Clear All Highlights`
+clears all files; `Stop`/deactivation clear all state while
+keeping per-file first-baseline->latest-after accumulation. Space-prefixed
+chords are intentionally not contributed because they conflict with VSCode
+Neovim's Space leader; map the clear commands in your Neovim init if desired.
 
 **Colors:** added lines use muted One Dark blue (`gentleLive.addedLineBackground`),
 deleted or modified zones use a soft red left accent (`gentleLive.removedAccent`), and
@@ -127,8 +129,8 @@ fails with `EACCES`.
 ```bash
 cd vscode
 npm test
-npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.3.vsix
-code --install-extension ../gentle-live-vscode-0.4.3.vsix
+npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out ../gentle-live-vscode-0.4.4.vsix
+code --install-extension ../gentle-live-vscode-0.4.4.vsix
 ```
 
 The extension has no runtime dependencies and makes no external network calls.
